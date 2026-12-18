@@ -197,6 +197,12 @@ body {
   bottom: 0;
   max-height: 78%;
   overflow-y: auto;
+  /* body sets touch-action:none for the joystick; re-enable vertical
+     panning here (and on children, the actual touch targets) or mobile
+     touch-drag scrolling of the sheet is suppressed entirely. */
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   background: #fff8e7;
   border-radius: 24px 24px 0 0;
   padding: 14px 16px calc(env(safe-area-inset-bottom, 0px) + 18px);
@@ -210,11 +216,22 @@ body {
   transform: translateY(0);
 }
 
+.panel * {
+  touch-action: pan-y;
+}
+
 .panel-head {
   display: flex;
   align-items: center;
   gap: 10px;
   margin-bottom: 4px;
+  /* Keep title + close reachable while the list scrolls under it. */
+  position: sticky;
+  top: -14px;
+  z-index: 2;
+  background: #fff8e7;
+  padding: 14px 0 8px;
+  margin-top: -14px;
 }
 
 .panel-head h2 {

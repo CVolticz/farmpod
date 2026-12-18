@@ -105,7 +105,7 @@ export const LEVELS: LevelDef[] = [
     title: 'Starter Farm',
     unlockProduct: 'wheat',
     unlockLabel: '🌾 Wheat field',
-    bounds: { minX: -10, maxX: 10, minZ: -15, maxZ: 15.8 },
+    bounds: { minX: -11, maxX: 11, minZ: -16, maxZ: 17 },
   },
   {
     level: 2,
@@ -113,7 +113,7 @@ export const LEVELS: LevelDef[] = [
     title: 'Chicken Keeper',
     unlockProduct: 'egg',
     unlockLabel: '🥚 Chicken coop & eggs',
-    bounds: { minX: -10, maxX: 11, minZ: -16, maxZ: 15.8 },
+    bounds: { minX: -11, maxX: 12, minZ: -17, maxZ: 17 },
   },
   {
     level: 3,
@@ -121,7 +121,7 @@ export const LEVELS: LevelDef[] = [
     title: 'Orchard Grower',
     unlockProduct: 'apple',
     unlockLabel: '🍎 Apple orchard (west plot)',
-    bounds: { minX: -16, maxX: 11, minZ: -16, maxZ: 15.8 },
+    bounds: { minX: -18, maxX: 12, minZ: -17, maxZ: 17 },
   },
   {
     level: 4,
@@ -129,7 +129,7 @@ export const LEVELS: LevelDef[] = [
     title: 'Dairy Farmer',
     unlockProduct: 'milk',
     unlockLabel: '🥛 Cow pasture & milk (southwest plot)',
-    bounds: { minX: -16, maxX: 11, minZ: -16, maxZ: 17.5 },
+    bounds: { minX: -18, maxX: 12, minZ: -17, maxZ: 19 },
   },
   {
     level: 5,
@@ -137,7 +137,7 @@ export const LEVELS: LevelDef[] = [
     title: 'Harvest Master',
     unlockProduct: 'pumpkin',
     unlockLabel: '🎃 Pumpkin patch (south plot)',
-    bounds: { minX: -16, maxX: 11, minZ: -16, maxZ: 22.5 },
+    bounds: { minX: -18, maxX: 12, minZ: -17, maxZ: 24.5 },
   },
 ];
 

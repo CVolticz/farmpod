@@ -170,13 +170,18 @@ sure the Bundle Identifier matches the `appId` from step 1.
 
 ### 4. App icon and splash screen
 
-- Replace the placeholder icons in
-  `ios/App/App/Assets.xcassets/AppIcon.appiconset` — simplest is one
-  **1024×1024 PNG** (no transparency, no rounded corners; Apple masks it).
-  The `@capacitor/assets` tool can generate every size from one source image:
-  `npx @capacitor/assets generate --ios` with a `resources/icon.png`.
-- Splash screen lives in `.../Splash.imageset`; same tool generates it from
-  `resources/splash.png` (2732×2732, logo centered with generous padding).
+Source artwork is already in the repo: `resources/icon.png` (1024×1024)
+and `resources/splash.png` (2732×2732). After `npx cap add ios` (and/or
+`android`), generate every required size into the native projects with
+[`@capacitor/assets`](https://github.com/ionic-team/capacitor-assets):
+
+```bash
+npx @capacitor/assets generate --ios --android
+```
+
+That fills `ios/App/App/Assets.xcassets/AppIcon.appiconset` and
+`Splash.imageset` (and the Android equivalents) from the `resources/`
+sources. To rebrand, replace the two PNGs in `resources/` and re-run.
 
 ### 5. Version and build numbers
 

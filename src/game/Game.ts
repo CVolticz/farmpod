@@ -51,7 +51,7 @@ const LAYOUT = {
   eggCrate: { x: 5.7, z: -3.3 },
   truck: { x: 6.4, z: 8.5 },
   sellZone: { x: 3.1, z: 8.5, radius: 2.0 },
-  cashPad: { x: 1.7, z: 11.1 },
+  cashPad: { x: 0.7, z: 11.8 },
   stall: { x: 8.1, z: 13.2 },
   orchard: { x: -13.6, z: 2.0 },
   appleCrate: { x: -11.7, z: 2.0 },
@@ -60,12 +60,12 @@ const LAYOUT = {
   pumpkinPatch: { x: -4.0, z: 19.6 },
   pumpkinCrate: { x: -0.8, z: 19.6 },
   queueSlots: [
-    { x: 5.7, z: 12.3 },
-    { x: 4.1, z: 13.8 },
-    { x: 2.5, z: 15.2 },
-    { x: 0.9, z: 16.4 },
+    { x: 5.9, z: 12.1 },
+    { x: 4.0, z: 13.9 },
+    { x: 2.2, z: 15.4 },
+    { x: 0.4, z: 16.8 },
   ],
-  bounds: { minX: -10, maxX: 10, minZ: -15, maxZ: 15.8 },
+  bounds: { minX: -11, maxX: 11, minZ: -16, maxZ: 17 },
   // ~54° elevation, pulled back a little so the truck, queue, cash pad,
   // and the area behind the open stall counter stay in view.
   cameraOffset: new THREE.Vector3(5.2, 21.5, 15.2),
@@ -78,21 +78,20 @@ interface Rect {
   maxZ: number;
 }
 
+// Collision footprints are deliberately inset from the visuals so the
+// farmer slides past buildings instead of snagging on corners. Decorative
+// perimeter trees/pines have no colliders at all.
 const COLLIDERS: Rect[] = [
-  { minX: 3.9, maxX: 9.4, minZ: -14.5, maxZ: -10.0 }, // barn
-  { minX: 6.0, maxX: 9.2, minZ: -6.6, maxZ: -3.9 }, // coop
-  { minX: 5.15, maxX: 6.25, minZ: -3.85, maxZ: -2.75 }, // egg crate
-  { minX: 4.15, maxX: 8.75, minZ: 7.45, maxZ: 9.55 }, // truck
-  { minX: 6.7, maxX: 9.5, minZ: 12.2, maxZ: 14.2 }, // stall
-  { minX: -10.1, maxX: -8.9, minZ: -15.1, maxZ: -13.9 }, // tree
-  { minX: 9.0, maxX: 10.2, minZ: -15.4, maxZ: -14.2 }, // tree
-  { minX: -10.3, maxX: -9.1, minZ: 5.4, maxZ: 6.6 }, // tree
-  { minX: 9.1, maxX: 10.3, minZ: 1.4, maxZ: 2.6 }, // tree
-  { minX: -15.6, maxX: -11.6, minZ: -0.6, maxZ: 4.6 }, // orchard trees (crate at east edge stays reachable)
-  { minX: -15.8, maxX: -12.2, minZ: 8.8, maxZ: 13.4 }, // cows
-  { minX: -12.25, maxX: -11.15, minZ: 1.45, maxZ: 2.55 }, // apple crate
-  { minX: -12.25, maxX: -11.15, minZ: 10.45, maxZ: 11.55 }, // milk crate
-  { minX: -1.35, maxX: -0.25, minZ: 19.05, maxZ: 20.15 }, // pumpkin crate
+  { minX: 4.4, maxX: 8.9, minZ: -14.0, maxZ: -10.5 }, // barn
+  { minX: 6.4, maxX: 8.9, minZ: -6.2, maxZ: -4.3 }, // coop
+  { minX: 5.3, maxX: 6.1, minZ: -3.7, maxZ: -2.9 }, // egg crate
+  { minX: 4.5, maxX: 8.4, minZ: 7.7, maxZ: 9.3 }, // truck
+  { minX: 7.0, maxX: 9.2, minZ: 12.5, maxZ: 13.9 }, // stall
+  { minX: -15.4, maxX: -12.5, minZ: -0.3, maxZ: 4.3 }, // orchard trees (crate at east edge stays reachable)
+  { minX: -15.4, maxX: -12.6, minZ: 9.2, maxZ: 13.0 }, // cows
+  { minX: -12.1, maxX: -11.3, minZ: 1.6, maxZ: 2.4 }, // apple crate
+  { minX: -12.1, maxX: -11.3, minZ: 10.6, maxZ: 11.4 }, // milk crate
+  { minX: -1.2, maxX: -0.4, minZ: 19.2, maxZ: 20.0 }, // pumpkin crate
 ];
 
 interface WheatTile {
@@ -326,9 +325,17 @@ export class Game {
     this.scene.add(this.sun, this.sun.target);
   }
 
-  private groundPlane(w: number, d: number, color: number, x: number, z: number, y = 0): THREE.Mesh {
+  private groundPlane(
+    w: number,
+    d: number,
+    color: number,
+    x: number,
+    z: number,
+    y = 0,
+    angle = 0,
+  ): THREE.Mesh {
     const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat(color));
-    plane.rotation.x = -Math.PI / 2;
+    plane.rotation.set(-Math.PI / 2, 0, angle);
     plane.position.set(x, y, z);
     plane.receiveShadow = true;
     this.scene.add(plane);
@@ -337,12 +344,13 @@ export class Game {
 
   private buildWorld(): void {
     // Grass + dirt paths + field soil.
-    this.groundPlane(48, 58, 0x79c94f, -2, 3);
-    this.groundPlane(2.7, 34, 0xe3c184, 2.3, 0, 0.015);
-    this.groundPlane(21, 2.7, 0xe3c184, 0, 8.5, 0.015);
-    this.groundPlane(21, 2.6, 0xdfbd7c, 0, -1.4, 0.012);
-    this.groundPlane(15, 2.4, 0xe3c184, -7.5, 6.5, 0.012); // path to west plots
-    this.groundPlane(2.4, 12, 0xe3c184, -0.8, 16.5, 0.012); // path to pumpkin patch
+    this.groundPlane(56, 66, 0x79c94f, -2, 3);
+    // Wide walking lanes at organic angles — nothing here is a rigid grid.
+    this.groundPlane(3.6, 38, 0xe3c184, 2.3, 0, 0.015, 0.045);
+    this.groundPlane(25, 3.6, 0xe3c184, 0, 8.5, 0.015, -0.035);
+    this.groundPlane(25, 3.4, 0xdfbd7c, 0, -1.4, 0.012, 0.05);
+    this.groundPlane(17, 3.2, 0xe3c184, -7.5, 6.5, 0.012, -0.09); // path to west plots
+    this.groundPlane(3.2, 13, 0xe3c184, -0.8, 16.5, 0.012, 0.07); // path to pumpkin patch
     const field = LAYOUT.field;
     this.groundPlane(
       field.maxX - field.minX + 1.6,
@@ -351,6 +359,7 @@ export class Game {
       (field.minX + field.maxX) / 2,
       (field.minZ + field.maxZ) / 2,
       0.02,
+      -0.055,
     );
     // Grass patches.
     let seed = 1234;
@@ -358,13 +367,13 @@ export class Game {
       seed = (seed * 1103515245 + 12345) % 2147483648;
       return seed / 2147483648;
     };
-    for (let i = 0; i < 46; i++) {
+    for (let i = 0; i < 22; i++) {
       const patch = new THREE.Mesh(
         new THREE.CircleGeometry(0.5 + rand() * 0.9, 14),
         new THREE.MeshStandardMaterial({
           color: i % 2 ? 0x6db844 : 0x8fd35f,
           transparent: true,
-          opacity: 0.4,
+          opacity: 0.32,
           roughness: 1,
         }),
       );
@@ -405,7 +414,7 @@ export class Game {
     coop.position.set(LAYOUT.coop.x, 0, LAYOUT.coop.z);
     coop.rotation.y = -0.35;
     this.scene.add(coop);
-    for (const [x, z, rot] of [[6.1, -1.9, 0.7], [8.9, -2.6, -2.2], [5.2, -5.6, 2.4]] as const) {
+    for (const [x, z, rot] of [[9.6, -3.4, 0.7], [9.9, -6.4, -2.2], [4.9, -6.9, 2.4]] as const) {
       const chicken = createChicken();
       chicken.position.set(x, 0, z);
       chicken.rotation.y = rot;
@@ -413,6 +422,7 @@ export class Game {
     }
     const crate = createCrate('egg');
     crate.position.set(LAYOUT.eggCrate.x, 0, LAYOUT.eggCrate.z);
+    crate.rotation.y = 0.4;
     this.scene.add(crate);
 
     // Coop lock overlay + sign (hidden once unlocked).
@@ -450,17 +460,20 @@ export class Game {
     this.scene.add(stall);
 
     // Trees, pines, fences.
-    const treePositions: [number, number, number][] = [
-      [-9.5, -14.5, 1.1], [9.6, -14.8, 1.2], [-9.7, 6, 1.0], [9.7, 2, 1.05], [-4.5, 14.8, 0.95],
+    // Decorative trees live on the perimeter, out of the walking lanes.
+    const treePositions: [number, number, number, number][] = [
+      [-10.6, -15.2, 1.1, 0.6], [10.8, -15.6, 1.2, 2.1], [-10.8, 6.5, 1.0, 1.3], [11.2, 1.2, 1.05, 4.0],
     ];
-    for (const [x, z, s] of treePositions) {
+    for (const [x, z, s, rot] of treePositions) {
       const tree = createTree(s);
       tree.position.set(x, 0, z);
+      tree.rotation.y = rot;
       this.scene.add(tree);
     }
-    for (const [x, z, s] of [[-9.8, 13, 1.1], [9.8, 15.6, 1.15], [3.4, -14.9, 0.95]] as const) {
+    for (const [x, z, s, rot] of [[-10.9, 15.8, 1.1, 0.9], [11.3, 16.4, 1.15, 2.8]] as const) {
       const pine = createPine(s);
       pine.position.set(x, 0, z);
+      pine.rotation.y = rot;
       this.scene.add(pine);
     }
     this.buildExpansionPlots();
@@ -526,6 +539,7 @@ export class Game {
   ): void {
     const crate = createCrate(product);
     crate.position.set(cratePos.x, 0, cratePos.z);
+    crate.rotation.y = { wheat: 0, egg: 0.4, apple: -0.35, milk: 0.55, pumpkin: -0.5 }[product];
     this.scene.add(crate);
     const bubble = new Bubble('#29b6f6', '#ffffff', 0.95);
     bubble.sprite.position.set(cratePos.x, 2.35, cratePos.z);
@@ -554,23 +568,23 @@ export class Game {
 
   private buildExpansionPlots(): void {
     // Lv 3 — apple orchard (west).
-    this.groundPlane(5.6, 7.6, 0x8fbf4d, LAYOUT.orchard.x, LAYOUT.orchard.z, 0.018);
-    for (const [x, z, scale] of [
-      [-14.8, -0.4, 1.05],
-      [-12.7, -0.7, 0.95],
-      [-14.6, 2.1, 1.1],
-      [-12.8, 4.3, 1.0],
-      [-14.9, 4.5, 0.9],
+    this.groundPlane(5.6, 7.6, 0x8fbf4d, LAYOUT.orchard.x, LAYOUT.orchard.z, 0.018, 0.1);
+    for (const [x, z, scale, rot] of [
+      [-14.9, -0.5, 1.05, 0.7],
+      [-12.8, 0.6, 0.95, 2.4],
+      [-14.5, 2.6, 1.1, 4.1],
+      [-13.4, 4.6, 0.95, 1.6],
     ] as const) {
       const tree = createTree(scale);
       tree.position.set(x, 0, z);
+      tree.rotation.y = rot;
       this.scene.add(tree);
     }
     const orchardLock = this.makePlotLock(LAYOUT.orchard.x, LAYOUT.orchard.z, 5.8, 7.8, '🔒 Lv 3 🍎');
     this.addProducer('apple', LAYOUT.appleCrate, 3200, 8, orchardLock);
 
     // Lv 4 — cow pasture (southwest).
-    this.groundPlane(5.6, 7.2, 0x74b944, LAYOUT.pasture.x, LAYOUT.pasture.z, 0.018);
+    this.groundPlane(5.6, 7.2, 0x74b944, LAYOUT.pasture.x, LAYOUT.pasture.z, 0.018, -0.08);
     for (const [x, z, rot] of [
       [-14.4, 9.6, 0.5],
       [-13.1, 11.8, -0.7],
@@ -585,13 +599,13 @@ export class Game {
     this.addProducer('milk', LAYOUT.milkCrate, 4200, 7, pastureLock);
 
     // Lv 5 — pumpkin patch (south).
-    this.groundPlane(9.5, 5.2, 0x8a5a33, LAYOUT.pumpkinPatch.x, LAYOUT.pumpkinPatch.z, 0.02);
+    this.groundPlane(9.5, 5.2, 0x8a5a33, LAYOUT.pumpkinPatch.x, LAYOUT.pumpkinPatch.z, 0.02, 0.06);
     let seed = 777;
     const rand = () => {
       seed = (seed * 1103515245 + 12345) % 2147483648;
       return seed / 2147483648;
     };
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 11; i++) {
       const pumpkin = createItem('pumpkin');
       pumpkin.position.set(
         LAYOUT.pumpkinPatch.x - 3.8 + rand() * 6.4,
@@ -636,7 +650,7 @@ export class Game {
             scale: 0.85 + rand() * 0.4,
           });
         }
-        this.tiles.push({ x, z, growth: 1, instanceStart });
+        this.tiles.push({ x: x + (rand() - 0.5) * 0.36, z: z + (rand() - 0.5) * 0.36, growth: 1, instanceStart });
       }
     }
 
