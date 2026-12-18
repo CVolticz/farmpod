@@ -1,0 +1,56 @@
+import { UPGRADES, upgradeCost, type ProductId, type UpgradeId } from './config';
+
+/**
+ * Pure soft-lock check for a full backpack. Engine-agnostic and
+ * unit-testable: the game feeds it a snapshot, this decides whether the
+ * player has any way to make progress.
+ */
+export interface DeadlockState {
+  carrying: Record<ProductId, number>;
+  capacity: number;
+  /** Products wanted by customers currently in the queue (entering/waiting). */
+  queuedProducts: ProductId[];
+  cashOnPad: number;
+  pendingCash: number;
+  money: number;
+  levels: Record<UpgradeId, number>;
+  customersWalkingIn: boolean;
+  cashAnimating: boolean;
+  sellInProgress: boolean;
+}
+
+/**
+ * Upgrades that can actually unblock a full backpack: more capacity.
+ * Product unlocks now come from farm level (XP needs sales, which a full
+ * backpack of unwanted goods can't make), and speed/price/harvest upgrades
+ * don't help when you can't carry or sell anything.
+ */
+const HELPFUL_UPGRADES: UpgradeId[] = ['backpack'];
+
+export function canAffordHelpfulUpgrade(
+  money: number,
+  levels: Record<UpgradeId, number>,
+): boolean {
+  return UPGRADES.some(
+    (def) =>
+      HELPFUL_UPGRADES.includes(def.id) &&
+      levels[def.id] < def.maxLevel &&
+      money >= upgradeCost(def, levels[def.id]),
+  );
+}
+
+export function isBackpackDeadlocked(state: DeadlockState): boolean {
+  const totalCarried = Object.values(state.carrying).reduce((sum, n) => sum + n, 0);
+  if (state.capacity <= 0 || totalCarried < state.capacity) return false;
+
+  const hasSellableItem = state.queuedProducts.some((product) => state.carrying[product] > 0);
+  if (hasSellableItem) return false;
+
+  if (state.cashOnPad > 0 || state.pendingCash > 0) return false;
+  if (canAffordHelpfulUpgrade(state.money, state.levels)) return false;
+
+  // Transient states that may resolve on their own — never game-over yet.
+  if (state.customersWalkingIn || state.cashAnimating || state.sellInProgress) return false;
+
+  return true;
+}

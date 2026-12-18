@@ -169,9 +169,10 @@ export function faceDirection(person: Person, dx: number, dz: number, deltaSec: 
 
 /* ------------------------------- Items ------------------------------- */
 
-/** A hay bale (wheat) or egg, origin at center. */
+/** A sellable good (bale, egg, apple, milk bottle, pumpkin), origin at center. */
 export function createItem(product: ProductId): THREE.Group {
   const group = new THREE.Group();
+  group.userData.product = product;
   if (product === 'wheat') {
     const bale = mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.62, 14), 0xf2c14e);
     bale.rotation.z = Math.PI / 2;
@@ -180,12 +181,92 @@ export function createItem(product: ProductId): THREE.Group {
     const bandR = bandL.clone();
     bandR.position.x = 0.18;
     group.add(bale, bandL, bandR);
-  } else {
+  } else if (product === 'egg') {
     const egg = ball(0.24, 0xfff6e8);
     egg.scale.set(0.88, 1.12, 0.88);
     group.add(egg);
+  } else if (product === 'apple') {
+    group.add(ball(0.27, 0xe53935));
+    group.add(mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.24, 6), 0x6d421c, 0, 0.32, 0));
+    const leaf = ball(0.13, 0x43a047, 0.14, 0.36, 0);
+    leaf.scale.set(1.3, 0.45, 0.7);
+    leaf.rotation.z = -0.5;
+    group.add(leaf);
+  } else if (product === 'milk') {
+    group.add(mesh(new THREE.CylinderGeometry(0.19, 0.22, 0.55, 14), 0xffffff, 0, -0.05, 0));
+    group.add(mesh(new THREE.CylinderGeometry(0.1, 0.17, 0.22, 12), 0xf5f5f5, 0, 0.32, 0));
+    group.add(mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.1, 12), 0x42a5f5, 0, 0.47, 0));
+    group.add(box(0.3, 0.2, 0.02, 0x90caf9, 0, -0.05, 0.21));
+  } else {
+    const pumpkin = ball(0.34, 0xfb8c00);
+    pumpkin.scale.set(1, 0.82, 1);
+    group.add(pumpkin);
+    for (const angle of [0, Math.PI / 3, (2 * Math.PI) / 3]) {
+      const rib = mesh(new THREE.TorusGeometry(0.335, 0.025, 6, 24), 0xe65100);
+      rib.rotation.y = angle;
+      rib.scale.set(1, 0.82, 1);
+      group.add(rib);
+    }
+    const stem = mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.22, 7), 0x558b2f, 0, 0.34, 0);
+    stem.rotation.z = 0.25;
+    group.add(stem);
   }
   return group;
+}
+
+/** Chunky low-poly cow for the dairy pasture. Front facing +Z. */
+export function createCow(): THREE.Group {
+  const cow = new THREE.Group();
+  const body = capsule(0.62, 1.15, 0xf7f3e8, 0, 1.12, 0);
+  body.rotation.x = Math.PI / 2;
+  cow.add(body);
+  for (const [x, y, z, r] of [
+    [-0.45, 1.35, -0.35, 0.34],
+    [0.42, 1.05, 0.28, 0.3],
+    [-0.3, 0.95, 0.62, 0.24],
+  ] as const) {
+    const spot = ball(r, 0x4e342e, x, y, z);
+    spot.scale.set(0.55, 0.8, 1);
+    cow.add(spot);
+  }
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      cow.add(mesh(new THREE.CylinderGeometry(0.13, 0.15, 0.85, 8), 0xf7f3e8, 0.38 * sx, 0.43, 0.62 * sz));
+      cow.add(box(0.24, 0.14, 0.3, 0x4e342e, 0.38 * sx, 0.07, 0.66 * sz));
+    }
+  }
+  const udder = ball(0.3, 0xf8bbd0, 0, 0.62, -0.55);
+  udder.scale.set(1, 0.75, 1);
+  cow.add(udder);
+  const head = ball(0.46, 0xf7f3e8, 0, 1.45, 1.18);
+  head.scale.set(0.9, 0.95, 1.05);
+  cow.add(head);
+  const muzzle = ball(0.3, 0xf8bbd0, 0, 1.28, 1.58);
+  muzzle.scale.set(1.05, 0.72, 0.8);
+  cow.add(muzzle);
+  for (const sx of [-1, 1]) {
+    cow.add(ball(0.07, 0x263238, 0.2 * sx, 1.58, 1.52));
+    const ear = ball(0.18, 0xf7f3e8, 0.5 * sx, 1.62, 1.05);
+    ear.scale.set(1.25, 0.5, 0.7);
+    cow.add(ear);
+    const horn = mesh(new THREE.ConeGeometry(0.08, 0.34, 8), 0xd7ccc8, 0.34 * sx, 1.92, 1.08);
+    horn.rotation.z = -0.55 * sx;
+    cow.add(horn);
+  }
+  const tail = mesh(new THREE.CylinderGeometry(0.05, 0.04, 0.95, 7), 0xf7f3e8, 0, 1.05, -1.18);
+  tail.rotation.x = 0.35;
+  cow.add(tail);
+  cow.add(ball(0.13, 0x4e342e, 0, 0.58, -1.34));
+  return cow;
+}
+
+/** One reusable bundle of cash (green bill stack with a paper band). */
+export function createCashBundle(): THREE.Group {
+  const bundle = new THREE.Group();
+  bundle.add(box(0.62, 0.16, 0.34, 0x37b24d, 0, 0.08, 0));
+  bundle.add(box(0.64, 0.05, 0.36, 0x2b8a3e, 0, 0.17, 0));
+  bundle.add(box(0.14, 0.19, 0.36, 0xfff3d6, 0, 0.09, 0));
+  return bundle;
 }
 
 /** A stack of cash: green bill bundles. Height grows with value tier. */
@@ -195,10 +276,7 @@ export function createCashPile(value: number): THREE.Group {
   for (let i = 0; i < bundles; i++) {
     const col = i % 3;
     const row = Math.floor(i / 3);
-    const bundle = new THREE.Group();
-    bundle.add(box(0.62, 0.16, 0.34, 0x37b24d, 0, 0.08, 0));
-    bundle.add(box(0.64, 0.05, 0.36, 0x2b8a3e, 0, 0.17, 0));
-    bundle.add(box(0.14, 0.19, 0.36, 0xfff3d6, 0, 0.09, 0));
+    const bundle = createCashBundle();
     bundle.position.set((col - 1) * 0.68, row * 0.2, (row % 2) * 0.12 - 0.06);
     bundle.rotation.y = (i % 3 - 1) * 0.16;
     group.add(bundle);
@@ -353,22 +431,44 @@ export function createTruck(): { group: THREE.Group; bedAnchor: THREE.Vector3 } 
   return { group: truck, bedAnchor: new THREE.Vector3(0, 1.85, -1.0) };
 }
 
-/** Striped market stall (decorative, beside the truck). */
+/** Open market counter with a low sign — no canopy, so the queue behind it stays visible. */
 export function createStall(): THREE.Group {
   const stall = new THREE.Group();
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      stall.add(mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.3, 8), 0x7c5225, 1.25 * sx, 1.15, 0.7 * sz));
-    }
-  }
   stall.add(box(2.7, 0.16, 1.6, 0xb07a3f, 0, 1.05, 0)); // counter top
   stall.add(box(2.5, 0.95, 1.35, 0x9c6a33, 0, 0.52, 0));
-  // Striped canopy: alternating slats on a slope.
-  for (let i = 0; i < 7; i++) {
-    const slat = box(0.46, 0.07, 2.1, i % 2 ? 0xffffff : 0xef5350, -1.38 + i * 0.46, 2.42, 0);
-    slat.rotation.x = 0.24;
-    stall.add(slat);
+
+  // Low wooden sign beside the counter instead of an overhead canopy.
+  const sign = new THREE.Group();
+  sign.position.set(-1.82, 0, 0.58);
+  sign.rotation.y = 0.18;
+  sign.add(mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.55, 8), 0x7c5225, 0, 0.78, 0));
+  sign.add(box(1.62, 0.68, 0.09, 0x8a5a2b, 0, 1.48, 0));
+  sign.add(box(1.7, 0.1, 0.13, 0xef5350, 0, 1.86, 0));
+  const signCanvas = document.createElement('canvas');
+  signCanvas.width = 512;
+  signCanvas.height = 192;
+  const ctx = signCanvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#fff3d6';
+    ctx.fillRect(0, 0, 512, 192);
+    ctx.strokeStyle = '#8a5a2b';
+    ctx.lineWidth = 14;
+    ctx.strokeRect(7, 7, 498, 178);
+    ctx.fillStyle = '#4e342e';
+    ctx.font = '900 62px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('🌾 FARM SHOP', 256, 100);
   }
+  const signFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.5, 0.56),
+    new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(signCanvas), roughness: 0.85 }),
+  );
+  signFace.position.set(0, 1.48, 0.055);
+  signFace.castShadow = true;
+  sign.add(signFace);
+  stall.add(sign);
+
   // Crates of produce on the counter.
   const crate1 = box(0.7, 0.35, 0.7, 0xb07a3f, -0.75, 1.3, 0);
   const crate2 = box(0.7, 0.35, 0.7, 0xb07a3f, 0.65, 1.3, 0.1);

@@ -10,8 +10,10 @@ external art or audio assets. Progress saves to `localStorage`.
 
 ## How to play
 
-- **Drag anywhere** — a floating joystick appears under your thumb and steers
-  the farmer (WASD / arrow keys work on desktop).
+- **Drag on the right side** — a floating joystick appears under your thumb
+  and steers the farmer (WASD / arrow keys work on desktop). Left-handed?
+  Open **⚙️ Settings** and switch **Joystick side** to **Left**; the choice
+  applies immediately and is saved.
 - **Run through the wheat** to harvest it. Bales stack on your back; the
   cleared swath regrows over time.
 - **Stand in the white ring by the red truck** to auto-sell to the front
@@ -19,7 +21,25 @@ external art or audio assets. Progress saves to `localStorage`.
 - When an order is done, payment appears as a **cash pile on the green pad** —
   walk over it to collect.
 - Spend cash in **⬆ Upgrades**: taller stack, faster boots, wider harvester,
-  better prices, and unlocking the chicken coop (eggs are the second product).
+  and better prices.
+- **Level up** by selling (+2 XP per item, +12 XP per completed order).
+  Each level moves the fence out and unlocks a new product/plot:
+
+  | Level | XP | Unlock |
+  | --- | --- | --- |
+  | 1 | 0 | 🌾 Wheat field |
+  | 2 | 60 | 🥚 Chicken coop & eggs |
+  | 3 | 170 | 🍎 Apple orchard (west plot) |
+  | 4 | 340 | 🥛 Cow pasture & milk (southwest plot) |
+  | 5 | 580 | 🎃 Pumpkin patch (south plot) |
+
+  Locked plots are fenced with a "Lv N" sign until you reach that level.
+- Watch the **🎒 FULL** indicator: if your backpack is full of goods nobody
+  in line wants, there's no cash to collect, and you can't afford a bigger
+  stack, the run ends — restart fresh from the Game Over screen.
+- **⚙️ Settings** also has a **Restart** button (with confirmation). Restarting
+  resets money, backpack, upgrades, level/XP and progress, but keeps your
+  joystick side and mute settings.
 
 ## Run it
 
@@ -55,8 +75,9 @@ build or submit iOS apps from Windows or Linux).
 ```
 src/
   main.ts            Entry point; exposes `window.farmpod` for dev-console debugging
-  config.ts          ALL balance/tuning: products, upgrades, prices, timers (engine-agnostic)
-  save.ts            localStorage save/load (money, upgrade levels, mute, stats)
+  config.ts          ALL balance/tuning: products, levels/XP, upgrades, prices, timers (engine-agnostic)
+  save.ts            localStorage save/load (money, upgrades, level/XP, mute, joystick side, stats)
+  deadlock.ts        Pure backpack-full soft-lock check (unit-testable)
   audio.ts           WebAudio blips, no audio files
   ui.ts              HTML HUD + upgrade panel overlay
   style.css          Overlay + joystick styling
@@ -83,7 +104,8 @@ not the call sites.
 ### Add a new product
 
 1. Add it to `PRODUCTS` in `src/config.ts` (price, order quantity/weight, and
-   an `unlockUpgrade` if it shouldn't be available from the start).
+   the `unlockLevel` at which it becomes available), plus a `LEVELS` row if
+   it needs a new level/expansion.
 2. Give it a model in `createItem()` in `src/game/models.ts` (used for the
    carry stack and fly-to-truck animation).
 3. Give it a source: either a harvestable field or a producer like the egg

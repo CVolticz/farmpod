@@ -4,7 +4,7 @@
  * This module is engine-agnostic (no Three.js imports).
  */
 
-export type ProductId = 'wheat' | 'egg';
+export type ProductId = 'wheat' | 'egg' | 'apple' | 'milk' | 'pumpkin';
 
 export interface ProductDef {
   id: ProductId;
@@ -18,8 +18,8 @@ export interface ProductDef {
   orderQty: [number, number];
   /** Relative chance a customer orders this (once unlocked). */
   orderWeight: number;
-  /** Upgrade that must be bought before this product exists. Omit = always available. */
-  unlockUpgrade?: UpgradeId;
+  /** Farm level that unlocks this product (and its plot/producer). */
+  unlockLevel: number;
 }
 
 export const PRODUCTS: Record<ProductId, ProductDef> = {
@@ -30,7 +30,8 @@ export const PRODUCTS: Record<ProductId, ProductDef> = {
     basePrice: 4,
     pricePerUpgradeLevel: 1,
     orderQty: [6, 12],
-    orderWeight: 70,
+    orderWeight: 46,
+    unlockLevel: 1,
     // Harvested by walking through the wheat field — no producer timer.
   },
   egg: {
@@ -40,10 +41,125 @@ export const PRODUCTS: Record<ProductId, ProductDef> = {
     basePrice: 9,
     pricePerUpgradeLevel: 3,
     orderQty: [2, 4],
-    orderWeight: 30,
-    unlockUpgrade: 'coop',
+    orderWeight: 28,
+    unlockLevel: 2,
+  },
+  apple: {
+    id: 'apple',
+    name: 'Apples',
+    icon: '🍎',
+    basePrice: 14,
+    pricePerUpgradeLevel: 4,
+    orderQty: [3, 5],
+    orderWeight: 22,
+    unlockLevel: 3,
+  },
+  milk: {
+    id: 'milk',
+    name: 'Milk bottles',
+    icon: '🥛',
+    basePrice: 20,
+    pricePerUpgradeLevel: 5,
+    orderQty: [2, 4],
+    orderWeight: 18,
+    unlockLevel: 4,
+  },
+  pumpkin: {
+    id: 'pumpkin',
+    name: 'Pumpkins',
+    icon: '🎃',
+    basePrice: 28,
+    pricePerUpgradeLevel: 7,
+    orderQty: [2, 3],
+    orderWeight: 14,
+    unlockLevel: 5,
   },
 };
+
+export interface FarmBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface LevelDef {
+  level: number;
+  /** Cumulative XP required to reach this level. */
+  xpRequired: number;
+  title: string;
+  unlockProduct?: ProductId;
+  unlockLabel: string;
+  /** Playable farm boundary at this level — the fence moves out to match. */
+  bounds: FarmBounds;
+}
+
+/**
+ * Level table: XP thresholds, product unlocks, and farm expansion.
+ * Add a row (plus a producer/plot in Game.ts) to extend the game.
+ */
+export const LEVELS: LevelDef[] = [
+  {
+    level: 1,
+    xpRequired: 0,
+    title: 'Starter Farm',
+    unlockProduct: 'wheat',
+    unlockLabel: '🌾 Wheat field',
+    bounds: { minX: -10, maxX: 10, minZ: -15, maxZ: 15.8 },
+  },
+  {
+    level: 2,
+    xpRequired: 60,
+    title: 'Chicken Keeper',
+    unlockProduct: 'egg',
+    unlockLabel: '🥚 Chicken coop & eggs',
+    bounds: { minX: -10, maxX: 11, minZ: -16, maxZ: 15.8 },
+  },
+  {
+    level: 3,
+    xpRequired: 170,
+    title: 'Orchard Grower',
+    unlockProduct: 'apple',
+    unlockLabel: '🍎 Apple orchard (west plot)',
+    bounds: { minX: -16, maxX: 11, minZ: -16, maxZ: 15.8 },
+  },
+  {
+    level: 4,
+    xpRequired: 340,
+    title: 'Dairy Farmer',
+    unlockProduct: 'milk',
+    unlockLabel: '🥛 Cow pasture & milk (southwest plot)',
+    bounds: { minX: -16, maxX: 11, minZ: -16, maxZ: 17.5 },
+  },
+  {
+    level: 5,
+    xpRequired: 580,
+    title: 'Harvest Master',
+    unlockProduct: 'pumpkin',
+    unlockLabel: '🎃 Pumpkin patch (south plot)',
+    bounds: { minX: -16, maxX: 11, minZ: -16, maxZ: 22.5 },
+  },
+];
+
+export const MAX_LEVEL = LEVELS[LEVELS.length - 1].level;
+
+export function levelDefFor(level: number): LevelDef {
+  return LEVELS[Math.min(Math.max(level, 1), MAX_LEVEL) - 1];
+}
+
+export function levelForXp(xp: number): number {
+  let level = 1;
+  for (const def of LEVELS) {
+    if (xp >= def.xpRequired) level = def.level;
+  }
+  return level;
+}
+
+/** XP still needed for the next level, or null at max level. */
+export function xpToNextLevel(xp: number): number | null {
+  const next = LEVELS.find((def) => xp < def.xpRequired);
+  return next ? next.xpRequired - xp : null;
+}
 
 export type UpgradeId = 'backpack' | 'boots' | 'harvester' | 'prices' | 'coop';
 
@@ -99,7 +215,7 @@ export const UPGRADES: UpgradeDef[] = [
     id: 'coop',
     name: 'Unlock Chicken Coop',
     icon: '🐔',
-    description: 'Hens lay eggs — customers pay $9+ for them',
+    description: 'Reach Lv 2 to unlock — hens lay eggs customers pay $9+ for',
     baseCost: 300,
     costGrowth: 1,
     maxLevel: 1,
@@ -132,6 +248,10 @@ export const TUNING = {
     sellTickMs: 170,
     /** How close to the cash pad to collect the pile. */
     cashCollectRadius: 1.7,
+  },
+  xp: {
+    perItemSold: 2,
+    perOrderServed: 12,
   },
   customers: {
     maxQueue: 4,

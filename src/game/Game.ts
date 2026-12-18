@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import {
+  LEVELS,
   PRODUCTS,
   TUNING,
+  levelDefFor,
+  levelForXp,
   UPGRADES,
   capacityFor,
   harvestRadiusFor,
@@ -12,15 +15,17 @@ import {
   type ProductId,
   type UpgradeId,
 } from '../config';
-import { clearSave, defaultSave, loadSave, storeSave, type SaveState } from '../save';
+import { clearSave, defaultSave, loadSave, storeSave, type JoystickSide, type SaveState } from '../save';
 import { BlipAudio } from '../audio';
+import { isBackpackDeadlocked } from '../deadlock';
 import { GameUi } from '../ui';
 import {
   CUSTOMER_PALETTES,
   animatePerson,
   createBarn,
-  createCashPile,
+  createCashBundle,
   createChicken,
+  createCow,
   createCoop,
   createCrate,
   createFence,
@@ -48,6 +53,12 @@ const LAYOUT = {
   sellZone: { x: 3.1, z: 8.5, radius: 2.0 },
   cashPad: { x: 1.7, z: 11.1 },
   stall: { x: 8.1, z: 13.2 },
+  orchard: { x: -13.6, z: 2.0 },
+  appleCrate: { x: -11.7, z: 2.0 },
+  pasture: { x: -13.6, z: 11.0 },
+  milkCrate: { x: -11.7, z: 11.0 },
+  pumpkinPatch: { x: -4.0, z: 19.6 },
+  pumpkinCrate: { x: -0.8, z: 19.6 },
   queueSlots: [
     { x: 5.7, z: 12.3 },
     { x: 4.1, z: 13.8 },
@@ -55,7 +66,9 @@ const LAYOUT = {
     { x: 0.9, z: 16.4 },
   ],
   bounds: { minX: -10, maxX: 10, minZ: -15, maxZ: 15.8 },
-  cameraOffset: new THREE.Vector3(5.0, 17.5, 15.2),
+  // ~54° elevation, pulled back a little so the truck, queue, cash pad,
+  // and the area behind the open stall counter stay in view.
+  cameraOffset: new THREE.Vector3(5.2, 21.5, 15.2),
 };
 
 interface Rect {
@@ -75,6 +88,11 @@ const COLLIDERS: Rect[] = [
   { minX: 9.0, maxX: 10.2, minZ: -15.4, maxZ: -14.2 }, // tree
   { minX: -10.3, maxX: -9.1, minZ: 5.4, maxZ: 6.6 }, // tree
   { minX: 9.1, maxX: 10.3, minZ: 1.4, maxZ: 2.6 }, // tree
+  { minX: -15.6, maxX: -11.6, minZ: -0.6, maxZ: 4.6 }, // orchard trees (crate at east edge stays reachable)
+  { minX: -15.8, maxX: -12.2, minZ: 8.8, maxZ: 13.4 }, // cows
+  { minX: -12.25, maxX: -11.15, minZ: 1.45, maxZ: 2.55 }, // apple crate
+  { minX: -12.25, maxX: -11.15, minZ: 10.45, maxZ: 11.55 }, // milk crate
+  { minX: -1.35, maxX: -0.25, minZ: 19.05, maxZ: 20.15 }, // pumpkin crate
 ];
 
 interface WheatTile {
@@ -97,18 +115,42 @@ interface Customer {
   exit: THREE.Vector3;
 }
 
-interface FlyItem {
+type EffectPoolKey = ProductId | 'bill' | 'bundle' | 'none';
+
+interface DropEffect {
+  kind: 'item' | 'sell' | 'cashDeploy' | 'cashCollect';
   object: THREE.Object3D;
+  shadow: THREE.Mesh | null;
   from: THREE.Vector3;
   to: THREE.Vector3;
+  perpX: number;
+  perpZ: number;
   t: number;
   duration: number;
   spin: number;
+  arcHeight: number;
+  spiral: number;
+  baseScale: number;
+  endScale: number;
+  poolKey: EffectPoolKey;
+  onArrive?: () => void;
 }
 
 interface FloatText {
   sprite: THREE.Sprite;
   t: number;
+}
+
+interface Producer {
+  product: ProductId;
+  x: number;
+  z: number;
+  stock: number;
+  timerMs: number;
+  produceMs: number;
+  stockCap: number;
+  bubble: Bubble;
+  lockGroup: THREE.Group;
 }
 
 interface BurstDot {
@@ -131,12 +173,14 @@ export class Game {
   private ui: GameUi;
   private audio = new BlipAudio();
   private paused = false;
+  private gameOver = false;
+  private deadlockTimerMs = 0;
 
   private player: Person;
   private playerVelocity = new THREE.Vector3();
   private stackGroup = new THREE.Group();
   private stackPop = 0;
-  private carrying: Record<ProductId, number> = { wheat: 0, egg: 0 };
+  private carrying: Record<ProductId, number> = { wheat: 0, egg: 0, apple: 0, milk: 0, pumpkin: 0 };
   private carryingOrder: ProductId[] = [];
 
   private tiles: WheatTile[] = [];
@@ -146,6 +190,8 @@ export class Game {
   private harvestPopupCount = 0;
   private harvestPopupTimer = 0;
 
+  private producers: Producer[] = [];
+  private fenceGroup = new THREE.Group();
   private eggStock = 0;
   private eggTimerMs = 0;
   private eggBubble!: Bubble;
@@ -162,9 +208,32 @@ export class Game {
   private cashPileGroup = new THREE.Group();
   private truckBed = new THREE.Vector3();
 
-  private flyItems: FlyItem[] = [];
+  private effects: DropEffect[] = [];
   private floatTexts: FloatText[] = [];
   private bursts: BurstDot[] = [];
+  private activeCashBundles: THREE.Group[] = [];
+  // Reused effect objects/geometries — harvesting and cash streams should
+  // not allocate new meshes every frame or every pickup.
+  private itemPools: Record<ProductId, THREE.Group[]> = {
+    wheat: [],
+    egg: [],
+    apple: [],
+    milk: [],
+    pumpkin: [],
+  };
+  private billPool: THREE.Mesh[] = [];
+  private bundlePool: THREE.Group[] = [];
+  private shadowPool: THREE.Mesh[] = [];
+  private burstPool: BurstDot[] = [];
+  private billGeometry = new THREE.BoxGeometry(0.55, 0.05, 0.3);
+  private shadowGeometry = new THREE.CircleGeometry(0.42, 20);
+  private shadowMaterial = new THREE.MeshBasicMaterial({
+    color: 0x1d3312,
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+  });
+  private burstGeometry = new THREE.SphereGeometry(0.09, 8, 6);
   private hintTimerMs = 0;
 
   // Floating joystick.
@@ -215,18 +284,21 @@ export class Game {
     this.joyKnob = document.createElement('div');
     this.joyKnob.className = 'joy-knob';
     container.append(this.joyBase, this.joyKnob);
+    this.positionIdleJoystick();
     this.buildInput();
 
     this.ui = new GameUi(uiRoot, {
       onBuy: (id) => this.buyUpgrade(id),
-      onReset: () => this.resetGame(),
+      onRestart: () => this.restartRun(),
       onToggleMute: () => this.toggleMute(),
+      onJoystickSideChange: (side) => this.setJoystickSide(side),
       onPanelToggle: (open) => {
         this.paused = open;
         if (open) this.cancelJoystick();
       },
     });
 
+    this.applyLevelUnlocks(false);
     this.spawnCustomer();
     this.spawnTimerMs = 1600;
     this.refreshUi();
@@ -265,10 +337,12 @@ export class Game {
 
   private buildWorld(): void {
     // Grass + dirt paths + field soil.
-    this.groundPlane(26, 40, 0x79c94f, 0, 0);
+    this.groundPlane(48, 58, 0x79c94f, -2, 3);
     this.groundPlane(2.7, 34, 0xe3c184, 2.3, 0, 0.015);
     this.groundPlane(21, 2.7, 0xe3c184, 0, 8.5, 0.015);
     this.groundPlane(21, 2.6, 0xdfbd7c, 0, -1.4, 0.012);
+    this.groundPlane(15, 2.4, 0xe3c184, -7.5, 6.5, 0.012); // path to west plots
+    this.groundPlane(2.4, 12, 0xe3c184, -0.8, 16.5, 0.012); // path to pumpkin patch
     const field = LAYOUT.field;
     this.groundPlane(
       field.maxX - field.minX + 1.6,
@@ -295,7 +369,7 @@ export class Game {
         }),
       );
       patch.rotation.x = -Math.PI / 2;
-      patch.position.set(-11 + rand() * 22, 0.008, -16 + rand() * 34);
+      patch.position.set(-17 + rand() * 30, 0.008, -17 + rand() * 42);
       patch.receiveShadow = true;
       this.scene.add(patch);
     }
@@ -350,8 +424,7 @@ export class Game {
     shade.position.set(LAYOUT.coop.x, 1.8, LAYOUT.coop.z);
     this.coopLock.add(shade);
     this.coopSign = new Bubble('#fff8e7', '#5d4037', 1.25);
-    const coopCost = UPGRADES.find((u) => u.id === 'coop')?.baseCost ?? 300;
-    this.coopSign.setText(`🔒 $${coopCost}`);
+    this.coopSign.setText('🔒 Lv 2 🥚');
     this.coopSign.sprite.position.set(LAYOUT.coop.x, 4.5, LAYOUT.coop.z);
     this.coopLock.add(this.coopSign.sprite);
     this.coopLock.visible = !this.coopUnlocked();
@@ -390,10 +463,158 @@ export class Game {
       pine.position.set(x, 0, z);
       this.scene.add(pine);
     }
-    this.scene.add(createFence(-10.6, -15.7, 10.6, -15.7));
-    this.scene.add(createFence(-10.6, -15.7, -10.6, 3));
-    this.scene.add(createFence(10.6, -15.7, 10.6, 5));
-    this.scene.add(createFence(-10.6, 16.8, -2, 16.8));
+    this.buildExpansionPlots();
+    this.scene.add(this.fenceGroup);
+    this.rebuildFence();
+  }
+
+  private currentBounds() {
+    return levelDefFor(this.save.level).bounds;
+  }
+
+  private rebuildFence(): void {
+    for (const child of [...this.fenceGroup.children]) {
+      child.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+      });
+    }
+    this.fenceGroup.clear();
+    const b = this.currentBounds();
+    const pad = 0.65;
+    this.fenceGroup.add(createFence(b.minX - pad, b.minZ - pad, b.maxX + pad, b.minZ - pad));
+    this.fenceGroup.add(createFence(b.minX - pad, b.maxZ + pad, b.maxX + pad, b.maxZ + pad));
+    this.fenceGroup.add(createFence(b.minX - pad, b.minZ - pad, b.minX - pad, b.maxZ + pad));
+    this.fenceGroup.add(createFence(b.maxX + pad, b.minZ - pad, b.maxX + pad, b.maxZ + pad));
+  }
+
+  private makePlotLock(
+    centerX: number,
+    centerZ: number,
+    width: number,
+    depth: number,
+    label: string,
+  ): THREE.Group {
+    const lock = new THREE.Group();
+    const shade = new THREE.Mesh(
+      new THREE.BoxGeometry(width, 3.2, depth),
+      new THREE.MeshStandardMaterial({ color: 0x2e4a1e, transparent: true, opacity: 0.38 }),
+    );
+    shade.position.set(centerX, 1.6, centerZ);
+    lock.add(shade);
+    const minX = centerX - width / 2;
+    const maxX = centerX + width / 2;
+    const minZ = centerZ - depth / 2;
+    const maxZ = centerZ + depth / 2;
+    lock.add(createFence(minX, minZ, maxX, minZ));
+    lock.add(createFence(minX, maxZ, maxX, maxZ));
+    lock.add(createFence(minX, minZ, minX, maxZ));
+    lock.add(createFence(maxX, minZ, maxX, maxZ));
+    const sign = new Bubble('#fff8e7', '#5d4037', 1.35);
+    sign.setText(label);
+    sign.sprite.position.set(centerX, 4.1, centerZ);
+    lock.add(sign.sprite);
+    this.scene.add(lock);
+    return lock;
+  }
+
+  private addProducer(
+    product: ProductId,
+    cratePos: { x: number; z: number },
+    produceMs: number,
+    stockCap: number,
+    lockGroup: THREE.Group,
+  ): void {
+    const crate = createCrate(product);
+    crate.position.set(cratePos.x, 0, cratePos.z);
+    this.scene.add(crate);
+    const bubble = new Bubble('#29b6f6', '#ffffff', 0.95);
+    bubble.sprite.position.set(cratePos.x, 2.35, cratePos.z);
+    bubble.sprite.visible = false;
+    this.scene.add(bubble.sprite);
+    const producer: Producer = {
+      product,
+      x: cratePos.x,
+      z: cratePos.z,
+      stock: 0,
+      timerMs: 0,
+      produceMs,
+      stockCap,
+      bubble,
+      lockGroup,
+    };
+    this.producers.push(producer);
+    this.refreshProducerBubble(producer);
+  }
+
+  private refreshProducerBubble(producer: Producer): void {
+    const def = PRODUCTS[producer.product];
+    const full = producer.stock >= producer.stockCap;
+    producer.bubble.setText(`${def.icon} ${producer.stock}${full ? ' MAX' : ''}`);
+  }
+
+  private buildExpansionPlots(): void {
+    // Lv 3 — apple orchard (west).
+    this.groundPlane(5.6, 7.6, 0x8fbf4d, LAYOUT.orchard.x, LAYOUT.orchard.z, 0.018);
+    for (const [x, z, scale] of [
+      [-14.8, -0.4, 1.05],
+      [-12.7, -0.7, 0.95],
+      [-14.6, 2.1, 1.1],
+      [-12.8, 4.3, 1.0],
+      [-14.9, 4.5, 0.9],
+    ] as const) {
+      const tree = createTree(scale);
+      tree.position.set(x, 0, z);
+      this.scene.add(tree);
+    }
+    const orchardLock = this.makePlotLock(LAYOUT.orchard.x, LAYOUT.orchard.z, 5.8, 7.8, '🔒 Lv 3 🍎');
+    this.addProducer('apple', LAYOUT.appleCrate, 3200, 8, orchardLock);
+
+    // Lv 4 — cow pasture (southwest).
+    this.groundPlane(5.6, 7.2, 0x74b944, LAYOUT.pasture.x, LAYOUT.pasture.z, 0.018);
+    for (const [x, z, rot] of [
+      [-14.4, 9.6, 0.5],
+      [-13.1, 11.8, -0.7],
+      [-14.7, 12.9, 2.4],
+    ] as const) {
+      const cow = createCow();
+      cow.position.set(x, 0, z);
+      cow.rotation.y = rot;
+      this.scene.add(cow);
+    }
+    const pastureLock = this.makePlotLock(LAYOUT.pasture.x, LAYOUT.pasture.z, 5.8, 7.4, '🔒 Lv 4 🥛');
+    this.addProducer('milk', LAYOUT.milkCrate, 4200, 7, pastureLock);
+
+    // Lv 5 — pumpkin patch (south).
+    this.groundPlane(9.5, 5.2, 0x8a5a33, LAYOUT.pumpkinPatch.x, LAYOUT.pumpkinPatch.z, 0.02);
+    let seed = 777;
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    for (let i = 0; i < 16; i++) {
+      const pumpkin = createItem('pumpkin');
+      pumpkin.position.set(
+        LAYOUT.pumpkinPatch.x - 3.8 + rand() * 6.4,
+        0.3,
+        LAYOUT.pumpkinPatch.z - 1.9 + rand() * 3.8,
+      );
+      pumpkin.scale.setScalar(1.15 + rand() * 0.7);
+      pumpkin.rotation.y = rand() * Math.PI;
+      this.scene.add(pumpkin);
+      const vine = new THREE.Mesh(new THREE.CircleGeometry(0.55 + rand() * 0.4, 12), mat(0x558b2f));
+      vine.rotation.x = -Math.PI / 2;
+      vine.position.set(pumpkin.position.x + 0.45, 0.045, pumpkin.position.z + 0.25);
+      vine.receiveShadow = true;
+      this.scene.add(vine);
+    }
+    const pumpkinLock = this.makePlotLock(
+      LAYOUT.pumpkinPatch.x,
+      LAYOUT.pumpkinPatch.z,
+      9.7,
+      5.4,
+      '🔒 Lv 5 🎃',
+    );
+    this.addProducer('pumpkin', LAYOUT.pumpkinCrate, 5200, 6, pumpkinLock);
   }
 
   private buildWheatField(): void {
@@ -465,22 +686,40 @@ export class Game {
     canvas.addEventListener('pointerdown', (event) => {
       this.audio.unlock();
       if (this.paused || this.joyPointerId !== null) return;
+      const rect = canvas.getBoundingClientRect();
+      const localX = event.clientX - rect.left;
+      const localY = event.clientY - rect.top;
+      const onChosenSide =
+        this.save.joystickSide === 'right' ? localX >= rect.width / 2 : localX < rect.width / 2;
+      if (!onChosenSide) return;
+
+      // Keep the floating base fully on the chosen side, below the HUD,
+      // and clear of the screen edges even if the thumb lands near them.
+      const edge = 68;
+      const sideMinX = this.save.joystickSide === 'right' ? rect.width / 2 + 10 : edge;
+      const sideMaxX = this.save.joystickSide === 'right' ? rect.width - edge : rect.width / 2 - 10;
       this.joyPointerId = event.pointerId;
-      this.joyOrigin = { x: event.clientX, y: event.clientY };
+      this.joyOrigin = {
+        x: Math.min(Math.max(localX, sideMinX), Math.max(sideMinX, sideMaxX)),
+        y: Math.min(Math.max(localY, 112), Math.max(112, rect.height - edge)),
+      };
       this.joyVector = { x: 0, y: 0 };
+      this.joyBase.classList.add('active');
+      this.joyKnob.classList.add('active');
       this.joyBase.style.display = 'block';
       this.joyKnob.style.display = 'block';
-      this.joyBase.style.left = `${event.clientX}px`;
-      this.joyBase.style.top = `${event.clientY}px`;
-      this.joyKnob.style.left = `${event.clientX}px`;
-      this.joyKnob.style.top = `${event.clientY}px`;
+      this.joyBase.style.left = `${this.joyOrigin.x}px`;
+      this.joyBase.style.top = `${this.joyOrigin.y}px`;
+      this.joyKnob.style.left = `${this.joyOrigin.x}px`;
+      this.joyKnob.style.top = `${this.joyOrigin.y}px`;
       canvas.setPointerCapture(event.pointerId);
     });
 
     canvas.addEventListener('pointermove', (event) => {
       if (event.pointerId !== this.joyPointerId) return;
-      const dx = event.clientX - this.joyOrigin.x;
-      const dy = event.clientY - this.joyOrigin.y;
+      const rect = canvas.getBoundingClientRect();
+      const dx = event.clientX - rect.left - this.joyOrigin.x;
+      const dy = event.clientY - rect.top - this.joyOrigin.y;
       const dist = Math.hypot(dx, dy);
       const maxDrag = 56;
       const clamped = Math.min(dist, maxDrag);
@@ -508,11 +747,24 @@ export class Game {
     window.addEventListener('keyup', (event) => this.keys.delete(event.key.toLowerCase()));
   }
 
+  private positionIdleJoystick(): void {
+    const x = this.save.joystickSide === 'right' ? window.innerWidth - 86 : 86;
+    const y = Math.max(112, window.innerHeight - 104);
+    this.joyOrigin = { x, y };
+    this.joyBase.style.display = 'block';
+    this.joyKnob.style.display = 'block';
+    this.joyBase.style.left = `${x}px`;
+    this.joyBase.style.top = `${y}px`;
+    this.joyKnob.style.left = `${x}px`;
+    this.joyKnob.style.top = `${y}px`;
+  }
+
   private cancelJoystick(): void {
     this.joyPointerId = null;
     this.joyVector = { x: 0, y: 0 };
-    this.joyBase.style.display = 'none';
-    this.joyKnob.style.display = 'none';
+    this.joyBase.classList.remove('active');
+    this.joyKnob.classList.remove('active');
+    this.positionIdleJoystick();
   }
 
   /** Screen-space input converted to world XZ using the camera basis. */
@@ -540,11 +792,49 @@ export class Game {
   /* ----------------------------- Helpers ----------------------------- */
 
   private coopUnlocked(): boolean {
-    return this.save.levels.coop > 0;
+    return this.save.level >= 2 || this.save.levels.coop > 0;
+  }
+
+  private applyLevelUnlocks(showBanner: boolean): void {
+    if (this.save.level >= 2) this.save.levels.coop = 1;
+    this.rebuildFence();
+    if (this.coopLock) this.coopLock.visible = !this.coopUnlocked();
+    if (this.eggBubble) {
+      this.eggBubble.sprite.visible = this.coopUnlocked();
+      if (this.coopUnlocked() && this.eggStock === 0) this.eggStock = 3;
+      this.refreshEggBubble();
+    }
+    for (const producer of this.producers) {
+      const unlocked = this.save.level >= PRODUCTS[producer.product].unlockLevel;
+      producer.lockGroup.visible = !unlocked;
+      producer.bubble.sprite.visible = unlocked;
+      if (unlocked && producer.stock === 0) producer.stock = 3;
+      this.refreshProducerBubble(producer);
+    }
+    if (showBanner) {
+      const def = levelDefFor(this.save.level);
+      this.ui.showLevelBanner(def.level, def.title, def.unlockLabel);
+      const pos = this.player.group.position.clone();
+      pos.y = 2.4;
+      this.burst(pos, 0xffd43b, 22, 1.15);
+    }
+  }
+
+  private addXp(amount: number): void {
+    if (amount <= 0) return;
+    this.save.xp += amount;
+    const newLevel = levelForXp(this.save.xp);
+    if (newLevel > this.save.level) {
+      this.save.level = newLevel;
+      this.audio.upgrade();
+      this.applyLevelUnlocks(true);
+    }
+    this.persist();
+    this.refreshUi();
   }
 
   private carryingTotal(): number {
-    return this.carrying.wheat + this.carrying.egg;
+    return Object.values(this.carrying).reduce((sum, n) => sum + n, 0);
   }
 
   private capacity(): number {
@@ -562,6 +852,11 @@ export class Game {
       capacity: this.capacity(),
       levels: { ...this.save.levels },
       muted: this.save.muted,
+      joystickSide: this.save.joystickSide,
+      level: this.save.level,
+      xp: this.save.xp,
+      xpCurrentLevel: levelDefFor(this.save.level).xpRequired,
+      xpNextLevel: LEVELS[this.save.level]?.xpRequired ?? null,
       customersServed: this.save.customersServed,
     });
   }
@@ -575,14 +870,154 @@ export class Game {
     this.eggBubble.setText(`🥚 ${this.eggStock}${full ? ' MAX' : ''}`);
   }
 
+  private acquireItem(product: ProductId): THREE.Group {
+    const item = this.itemPools[product].pop() ?? createItem(product);
+    item.visible = true;
+    item.position.set(0, 0, 0);
+    item.rotation.set(0, 0, 0);
+    item.scale.setScalar(1);
+    return item;
+  }
+
+  private releaseItem(item: THREE.Group): void {
+    const product = item.userData.product as ProductId | undefined;
+    item.removeFromParent();
+    item.visible = false;
+    item.position.set(0, 0, 0);
+    item.rotation.set(0, 0, 0);
+    item.scale.setScalar(1);
+    if (product) this.itemPools[product].push(item);
+  }
+
+  private acquireBill(): THREE.Mesh {
+    const bill = this.billPool.pop() ?? new THREE.Mesh(this.billGeometry, mat(0x37b24d));
+    bill.castShadow = true;
+    bill.visible = true;
+    bill.rotation.set(0, 0, 0);
+    bill.scale.setScalar(1);
+    return bill;
+  }
+
+  private acquireBundle(): THREE.Group {
+    const bundle = this.bundlePool.pop() ?? createCashBundle();
+    bundle.visible = true;
+    bundle.rotation.set(0, 0, 0);
+    bundle.scale.setScalar(1);
+    bundle.userData.landed = false;
+    return bundle;
+  }
+
+  private releasePooledObject(object: THREE.Object3D, poolKey: EffectPoolKey): void {
+    if (poolKey === 'wheat' || poolKey === 'egg') {
+      this.releaseItem(object as THREE.Group);
+    } else if (poolKey === 'bill') {
+      const bill = object as THREE.Mesh;
+      bill.removeFromParent();
+      bill.visible = false;
+      bill.rotation.set(0, 0, 0);
+      bill.scale.setScalar(1);
+      this.billPool.push(bill);
+    } else if (poolKey === 'bundle') {
+      const bundle = object as THREE.Group;
+      bundle.removeFromParent();
+      bundle.visible = false;
+      bundle.rotation.set(0, 0, 0);
+      bundle.scale.setScalar(1);
+      this.bundlePool.push(bundle);
+    }
+  }
+
+  private acquireShadow(): THREE.Mesh {
+    let shadow = this.shadowPool.pop();
+    if (!shadow) {
+      shadow = new THREE.Mesh(this.shadowGeometry, this.shadowMaterial);
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.renderOrder = 1;
+    }
+    shadow.visible = true;
+    shadow.scale.setScalar(1);
+    return shadow;
+  }
+
+  private releaseShadow(shadow: THREE.Mesh | null): void {
+    if (!shadow) return;
+    shadow.removeFromParent();
+    shadow.visible = false;
+    this.shadowPool.push(shadow);
+  }
+
+  /**
+   * One pooled animation for every drop/fly: travel in a small arc (or a
+   * gravity drop when arcHeight is 0), then a bounce with squash-and-stretch
+   * on landing. A blob shadow tracks underneath and scales with height.
+   */
+  private spawnDrop(
+    object: THREE.Object3D,
+    from: THREE.Vector3,
+    to: THREE.Vector3,
+    options: {
+      kind?: DropEffect['kind'];
+      duration: number;
+      delay?: number;
+      spin?: number;
+      arcHeight?: number;
+      spiral?: number;
+      poolKey?: EffectPoolKey;
+      baseScale?: number;
+      endScale?: number;
+      onArrive?: () => void;
+    },
+  ): void {
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    const length = Math.hypot(dx, dz) || 1;
+    const shadow = this.acquireShadow();
+    shadow.position.set(from.x, 0.06, from.z);
+    this.scene.add(shadow);
+    object.position.copy(from);
+    object.visible = (options.delay ?? 0) <= 0;
+    shadow.visible = object.visible;
+    object.scale.setScalar(options.baseScale ?? 1);
+    this.scene.add(object);
+    this.effects.push({
+      kind: options.kind ?? 'item',
+      object,
+      shadow,
+      from: from.clone(),
+      to: to.clone(),
+      perpX: -dz / length,
+      perpZ: dx / length,
+      t: -(options.delay ?? 0),
+      duration: options.duration,
+      spin: options.spin ?? 0,
+      arcHeight: options.arcHeight ?? 0.85,
+      spiral: options.spiral ?? 0,
+      baseScale: options.baseScale ?? 1,
+      endScale: options.endScale ?? options.baseScale ?? 1,
+      poolKey: options.poolKey ?? 'none',
+      onArrive: options.onArrive,
+    });
+  }
+
+  private clearEffects(): void {
+    for (const effect of this.effects) {
+      this.releaseShadow(effect.shadow);
+      if (effect.poolKey !== 'none') this.releasePooledObject(effect.object, effect.poolKey);
+    }
+    this.effects.length = 0;
+  }
+
   private rebuildStack(): void {
+    for (const child of [...this.stackGroup.children]) {
+      this.releaseItem(child as THREE.Group);
+    }
     this.stackGroup.clear();
     const count = this.carryingOrder.length;
     if (count === 0) return;
     const shown = Math.min(count, 30);
     const spacing = Math.min(0.36, 8.6 / shown);
     for (let i = 0; i < shown; i++) {
-      const item = createItem(this.carryingOrder[i]);
+      const item = this.acquireItem(this.carryingOrder[i]);
       item.position.set(0, i * spacing, 0);
       item.rotation.y = (i % 4) * 0.35;
       this.stackGroup.add(item);
@@ -612,25 +1047,47 @@ export class Game {
     this.floatTexts.push({ sprite, t: 0 });
   }
 
-  private flyItem(product: ProductId, from: THREE.Vector3, to: THREE.Vector3): void {
-    const object = createItem(product);
-    object.position.copy(from);
-    this.scene.add(object);
-    this.flyItems.push({ object, from: from.clone(), to: to.clone(), t: 0, duration: 0.42, spin: 6 });
+  private dropItem(
+    product: ProductId,
+    from: THREE.Vector3,
+    to: THREE.Vector3,
+    delay = 0,
+    arcHeight = 0.85,
+    kind: DropEffect['kind'] = 'item',
+  ): void {
+    this.spawnDrop(this.acquireItem(product), from, to, {
+      kind,
+      duration: 0.52,
+      delay,
+      spin: 5.5,
+      arcHeight,
+      poolKey: product,
+    });
   }
 
-  private burst(position: THREE.Vector3, color: number): void {
-    for (let i = 0; i < 16; i++) {
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), mat(color));
-      mesh.position.copy(position);
-      const angle = (i / 16) * Math.PI * 2;
-      const speed = 2 + Math.random() * 2;
-      this.scene.add(mesh);
-      this.bursts.push({
-        mesh,
-        velocity: new THREE.Vector3(Math.cos(angle) * speed, 3.4 + Math.random() * 1.6, Math.sin(angle) * speed),
-        t: 0,
-      });
+  private burst(position: THREE.Vector3, color: number, count = 16, power = 1): void {
+    for (let i = 0; i < count; i++) {
+      let dot = this.burstPool.pop();
+      if (!dot) {
+        dot = {
+          mesh: new THREE.Mesh(this.burstGeometry, mat(color)),
+          velocity: new THREE.Vector3(),
+          t: 0,
+        };
+      }
+      dot.mesh.material = mat(color);
+      dot.mesh.position.copy(position);
+      dot.mesh.visible = true;
+      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.35;
+      const speed = (1.6 + Math.random() * 1.8) * power;
+      dot.velocity.set(
+        Math.cos(angle) * speed,
+        (2.6 + Math.random() * 1.5) * power,
+        Math.sin(angle) * speed,
+      );
+      dot.t = 0;
+      this.scene.add(dot.mesh);
+      this.bursts.push(dot);
     }
   }
 
@@ -638,7 +1095,7 @@ export class Game {
 
   private pickOrder(): { product: ProductId; qty: number } {
     const available = Object.values(PRODUCTS).filter(
-      (p) => !p.unlockUpgrade || this.save.levels[p.unlockUpgrade] > 0,
+      (p) => this.save.level >= p.unlockLevel && (p.id !== 'egg' || this.coopUnlocked()),
     );
     const totalWeight = available.reduce((sum, p) => sum + p.orderWeight, 0);
     let roll = Math.random() * totalWeight;
@@ -663,7 +1120,12 @@ export class Game {
     const person = createPerson(palette);
     const fromLeft = this.spawnFromLeft;
     this.spawnFromLeft = !this.spawnFromLeft;
-    person.group.position.set(fromLeft ? -11.5 : 11.5, 0, fromLeft ? 14.5 : 11);
+    const bounds = this.currentBounds();
+    person.group.position.set(
+      fromLeft ? bounds.minX - 1.5 : bounds.maxX + 1.5,
+      0,
+      fromLeft ? 14.5 : 11,
+    );
     person.facing = fromLeft ? Math.PI / 2 : -Math.PI / 2;
     person.group.rotation.y = person.facing;
 
@@ -680,7 +1142,11 @@ export class Game {
       patienceMs: TUNING.customers.patienceMs,
       state: 'entering',
       bubble,
-      exit: new THREE.Vector3(fromLeft ? 11.5 : -11.5, 0, fromLeft ? 11 : 15),
+      exit: new THREE.Vector3(
+        fromLeft ? bounds.maxX + 1.5 : bounds.minX - 1.5,
+        0,
+        fromLeft ? 11 : 15,
+      ),
     });
   }
 
@@ -778,8 +1244,20 @@ export class Game {
         tile.growth = 0;
         this.writeTileInstances(tile);
         dirty = true;
+        const dropIndex = harvested;
         harvested += 1;
         this.addToStack('wheat');
+        // Bale pops out of the swath, arcs to the stack, and lands with a
+        // bounce/squash. Cap simultaneous visuals when mowing a wide swath.
+        if (dropIndex < 10 && this.effects.length < 30) {
+          this.dropItem(
+            'wheat',
+            new THREE.Vector3(tile.x, 0.55, tile.z),
+            new THREE.Vector3(pos.x, 2.05 + Math.min(this.carryingTotal(), 12) * 0.1, pos.z),
+            dropIndex * 0.035,
+            0.8,
+          );
+        }
       }
     }
     if (dirty) {
@@ -819,13 +1297,50 @@ export class Game {
     this.eggStock -= 1;
     this.pickupTimerMs = TUNING.eggs.pickupTickMs;
     this.audio.pickup();
-    this.flyItem(
+    this.dropItem(
       'egg',
       new THREE.Vector3(LAYOUT.eggCrate.x, 1.1, LAYOUT.eggCrate.z),
       new THREE.Vector3(pos.x, 2.2, pos.z),
+      0,
+      0.95,
     );
     this.addToStack('egg');
     this.refreshEggBubble();
+  }
+
+  private updateProducers(deltaMs: number): void {
+    for (const producer of this.producers) {
+      if (this.save.level < PRODUCTS[producer.product].unlockLevel) continue;
+      if (producer.stock < producer.stockCap) {
+        producer.timerMs += deltaMs;
+        while (producer.timerMs >= producer.produceMs && producer.stock < producer.stockCap) {
+          producer.timerMs -= producer.produceMs;
+          producer.stock += 1;
+          this.refreshProducerBubble(producer);
+        }
+      }
+    }
+    if (this.pickupTimerMs > 0 || this.carryingTotal() >= this.capacity()) return;
+    const pos = this.player.group.position;
+    const producer = this.producers.find(
+      (candidate) =>
+        this.save.level >= PRODUCTS[candidate.product].unlockLevel &&
+        candidate.stock > 0 &&
+        Math.hypot(pos.x - candidate.x, pos.z - candidate.z) <= TUNING.eggs.pickupRadius,
+    );
+    if (!producer) return;
+    producer.stock -= 1;
+    this.pickupTimerMs = TUNING.eggs.pickupTickMs;
+    this.audio.pickup();
+    this.dropItem(
+      producer.product,
+      new THREE.Vector3(producer.x, 1.1, producer.z),
+      new THREE.Vector3(pos.x, 2.2, pos.z),
+      0,
+      0.95,
+    );
+    this.addToStack(producer.product);
+    this.refreshProducerBubble(producer);
   }
 
   private playerInSellZone(): boolean {
@@ -852,8 +1367,9 @@ export class Game {
 
     const pos = this.player.group.position;
     const from = new THREE.Vector3(pos.x, 2.1 + this.carryingTotal() * 0.18, pos.z);
-    this.flyItem(customer.product, from, this.truckBed.clone());
+    this.dropItem(customer.product, from, this.truckBed.clone(), 0, 1.35, 'sell');
     this.removeFromStack(customer.product);
+    this.addXp(TUNING.xp.perItemSold);
     customer.bubble.setText(
       customer.remaining > 0 ? `${def.icon} ×${customer.remaining}` : '😍',
       customer.patienceMs / TUNING.customers.patienceMs,
@@ -861,6 +1377,7 @@ export class Game {
 
     if (customer.remaining <= 0) {
       this.save.customersServed += 1;
+      this.addXp(TUNING.xp.perOrderServed);
       this.sendCustomerAway(customer, true);
       this.refreshUi();
       this.persist();
@@ -869,10 +1386,64 @@ export class Game {
 
   private addToCashPile(value: number): void {
     this.cashPileValue += value;
-    this.cashPileGroup.clear();
-    this.cashPileGroup.add(createCashPile(this.cashPileValue));
-    const pos = new THREE.Vector3(LAYOUT.cashPad.x, 1.7, LAYOUT.cashPad.z);
+    this.deployCashBundles(value);
+    const pos = new THREE.Vector3(LAYOUT.cashPad.x, 1.9, LAYOUT.cashPad.z);
     this.floatText(pos, `💰 $${this.cashPileValue}`, '#2b8a3e');
+  }
+
+  /** Completed orders deploy cash stacks onto the pad, staggered drop-ins. */
+  private deployCashBundles(addedValue: number): void {
+    const room = Math.max(0, 12 - this.activeCashBundles.length);
+    const deployCount = Math.min(room, Math.max(1, Math.min(4, Math.ceil(addedValue / 14))));
+    if (deployCount <= 0) {
+      this.burst(new THREE.Vector3(LAYOUT.cashPad.x, 0.8, LAYOUT.cashPad.z), 0xffd43b, 8, 0.7);
+      return;
+    }
+    for (let i = 0; i < deployCount; i++) {
+      const index = this.activeCashBundles.length;
+      const col = index % 3;
+      const row = Math.floor(index / 3) % 2;
+      const layer = Math.floor(index / 6);
+      const target = new THREE.Vector3(
+        LAYOUT.cashPad.x + (col - 1) * 0.68,
+        0.14 + layer * 0.26,
+        LAYOUT.cashPad.z + (row - 0.5) * 0.44,
+      );
+      const bundle = this.acquireBundle();
+      bundle.rotation.y = (index % 3 - 1) * 0.16;
+      this.activeCashBundles.push(bundle);
+      const from = target.clone();
+      from.x += Math.sin(index * 2.1) * 0.35;
+      from.y += 3.1 + i * 0.22;
+      from.z += Math.cos(index * 1.7) * 0.3;
+      this.spawnDrop(bundle, from, target, {
+        kind: 'cashDeploy',
+        duration: 0.62,
+        delay: i * 0.1,
+        arcHeight: 0,
+        spin: 0,
+        poolKey: 'none',
+        onArrive: () => {
+          bundle.userData.landed = true;
+          const sparkleAt = target.clone();
+          sparkleAt.y += 0.3;
+          this.burst(sparkleAt, 0xffd43b, 6, 0.55);
+          this.audio.pickup();
+        },
+      });
+    }
+  }
+
+  /** World-space point in front of the camera where the HUD money pill sits. */
+  private hudMoneyWorldTarget(): THREE.Vector3 {
+    const screen = this.ui.moneyScreenPosition();
+    const point = new THREE.Vector3(
+      (screen.x / window.innerWidth) * 2 - 1,
+      -(screen.y / window.innerHeight) * 2 + 1,
+      0.5,
+    ).unproject(this.camera);
+    const direction = point.sub(this.camera.position).normalize();
+    return this.camera.position.clone().addScaledVector(direction, 11);
   }
 
   private updateCashCollection(): void {
@@ -883,35 +1454,69 @@ export class Game {
 
     const value = this.cashPileValue;
     this.cashPileValue = 0;
-    this.cashPileGroup.clear();
-    this.save.money += value;
-    this.save.totalEarned += value;
     this.audio.served();
     this.floatText(new THREE.Vector3(pos.x, 3.2, pos.z), `+$${value}`);
-    this.burst(new THREE.Vector3(LAYOUT.cashPad.x, 0.7, LAYOUT.cashPad.z), 0x51cf66);
-    // Bills fly from the pad to the player.
-    for (let i = 0; i < 4; i++) {
-      const bill = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.05, 0.3), mat(0x37b24d));
-      bill.position.set(LAYOUT.cashPad.x, 0.5 + i * 0.15, LAYOUT.cashPad.z);
-      this.scene.add(bill);
-      this.flyItems.push({
-        object: bill,
-        from: bill.position.clone(),
-        to: new THREE.Vector3(pos.x, 2.4, pos.z),
-        t: -i * 0.07,
-        duration: 0.45,
-        spin: 9,
+    this.burst(new THREE.Vector3(LAYOUT.cashPad.x, 0.7, LAYOUT.cashPad.z), 0x51cf66, 14, 0.9);
+
+    // If bundles are still dropping in, cancel those effects so the same
+    // object isn't driven by two animations at once.
+    const bundleSet = new Set<THREE.Object3D>(this.activeCashBundles);
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      if (!bundleSet.has(this.effects[i].object)) continue;
+      this.releaseShadow(this.effects[i].shadow);
+      this.effects.splice(i, 1);
+    }
+
+    const bundles = [...this.activeCashBundles];
+    this.activeCashBundles.length = 0;
+    const visualCount = Math.max(bundles.length, Math.min(9, Math.max(6, Math.ceil(value / 10))));
+    const target = this.hudMoneyWorldTarget();
+    let remaining = value;
+    for (let i = 0; i < visualCount; i++) {
+      const isBundle = i < bundles.length;
+      const object = isBundle ? bundles[i] : this.acquireBill();
+      const from = object.position.clone();
+      if (!isBundle) {
+        from.set(
+          LAYOUT.cashPad.x + Math.sin(i * 2.4) * 0.45,
+          0.55 + (i % 3) * 0.16,
+          LAYOUT.cashPad.z + Math.cos(i * 1.9) * 0.35,
+        );
+      }
+      const chunk = i === visualCount - 1 ? remaining : Math.floor(value / visualCount);
+      remaining -= chunk;
+      const isLast = i === visualCount - 1;
+      this.spawnDrop(object, from, target, {
+        kind: 'cashCollect',
+        duration: 0.72,
+        delay: i * 0.055,
+        spin: 8,
+        arcHeight: 1.25,
+        spiral: 0.38,
+        poolKey: isBundle ? 'bundle' : 'bill',
+        endScale: 0.35,
+        onArrive: () => {
+          // Counter ticks up per arrival, with a pulse each time.
+          this.save.money += chunk;
+          this.save.totalEarned += chunk;
+          this.refreshUi();
+          this.ui.popMoney();
+          this.audio.pickup();
+          this.persist();
+          if (isLast) this.updateHint();
+        },
       });
     }
-    this.refreshUi();
-    this.ui.popMoney();
-    this.persist();
     this.updateHint();
   }
 
   private buyUpgrade(id: UpgradeId): void {
     const def = UPGRADES.find((u) => u.id === id);
     if (!def) return;
+    if (id === 'coop' && this.save.level < 2) {
+      this.audio.denied();
+      return;
+    }
     const level = this.save.levels[id];
     const cost = upgradeCost(def, level);
     if (level >= def.maxLevel || this.save.money < cost) {
@@ -945,11 +1550,26 @@ export class Game {
     this.refreshUi();
   }
 
-  private resetGame(): void {
+  private setJoystickSide(side: JoystickSide): void {
+    this.save.joystickSide = side;
+    this.cancelJoystick();
+    this.persist();
+    this.refreshUi();
+    this.updateHint();
+  }
+
+  private restartRun(): void {
+    const { joystickSide, muted } = this.save;
     clearSave();
     this.save = defaultSave();
-    this.audio.muted = false;
-    this.carrying = { wheat: 0, egg: 0 };
+    this.save.joystickSide = joystickSide;
+    this.save.muted = muted;
+    this.audio.muted = muted;
+    this.gameOver = false;
+    this.deadlockTimerMs = 0;
+    this.ui.hideGameOver();
+    this.cancelJoystick();
+    this.carrying = { wheat: 0, egg: 0, apple: 0, milk: 0, pumpkin: 0 };
     this.carryingOrder = [];
     this.rebuildStack();
     for (const customer of this.customers) {
@@ -959,11 +1579,17 @@ export class Game {
     this.customers = [];
     this.pendingCash = 0;
     this.cashPileValue = 0;
+    this.clearEffects();
+    for (const bundle of this.activeCashBundles) this.releasePooledObject(bundle, 'bundle');
+    this.activeCashBundles.length = 0;
     this.cashPileGroup.clear();
     this.eggStock = 0;
-    this.eggBubble.sprite.visible = false;
-    this.refreshEggBubble();
-    this.coopLock.visible = true;
+    for (const producer of this.producers) {
+      producer.stock = 0;
+      producer.timerMs = 0;
+    }
+    // Level/XP reset with the run; fence, plots, and coop re-lock.
+    this.applyLevelUnlocks(false);
     for (const tile of this.tiles) {
       tile.growth = 1;
       this.writeTileInstances(tile);
@@ -978,6 +1604,54 @@ export class Game {
     this.updateHint();
   }
 
+  /* ----------------------------- Deadlock / game over ----------------------------- */
+
+  private updateDeadlock(deltaMs: number): void {
+    const deadlocked = isBackpackDeadlocked({
+      carrying: this.carrying,
+      capacity: this.capacity(),
+      queuedProducts: this.customers
+        .filter((c) => c.state !== 'leaving')
+        .map((c) => c.product),
+      cashOnPad: this.cashPileValue,
+      pendingCash: this.pendingCash,
+      money: this.save.money,
+      levels: this.save.levels,
+      customersWalkingIn: this.customers.some((c) => c.state !== 'waiting'),
+      cashAnimating: this.effects.some(
+        (e) => e.kind === 'cashDeploy' || e.kind === 'cashCollect',
+      ),
+      sellInProgress: this.effects.some((e) => e.kind === 'sell'),
+    });
+    if (!deadlocked) {
+      this.deadlockTimerMs = 0;
+      return;
+    }
+    // Grace period: the stuck condition must hold continuously, so a
+    // customer arriving or cash landing can still rescue the run.
+    this.deadlockTimerMs += deltaMs;
+    if (this.deadlockTimerMs >= 2500) this.triggerGameOver();
+  }
+
+  private triggerGameOver(): void {
+    if (this.gameOver) return;
+    this.gameOver = true;
+    this.deadlockTimerMs = 0;
+    this.cancelJoystick();
+    this.audio.leave();
+    const goods = Object.values(PRODUCTS)
+      .filter((product) => this.carrying[product.id] > 0)
+      .map((product) => `${product.icon}×${this.carrying[product.id]}`)
+      .join(' ');
+    this.ui.showGameOver(
+      `Your backpack is full (${goods}), but nobody in line wants those goods, ` +
+        `there's no cash to collect, and you don't have enough money to expand.`,
+      this.save.totalEarned,
+      this.save.customersServed,
+    );
+    this.persist();
+  }
+
   /* ----------------------------- Hint ----------------------------- */
 
   private updateHint(): void {
@@ -985,15 +1659,23 @@ export class Game {
     const front = this.frontCustomer();
     let hint: string;
     if (this.cashPileValue > 0) {
-      hint = `💰 Walk over the cash pile to collect $${this.cashPileValue}!`;
+      hint =
+        total >= this.capacity()
+          ? `🎒 BACKPACK FULL — collect the $${this.cashPileValue} cash pile!`
+          : `💰 Walk over the cash pile to collect $${this.cashPileValue}!`;
     } else if (total >= this.capacity()) {
-      hint = '🎒 Stack full — take it to the red truck!';
+      const anySellable = this.customers.some(
+        (c) => c.state !== 'leaving' && this.carrying[c.product] > 0,
+      );
+      hint = anySellable
+        ? '🎒 BACKPACK FULL — take it to the red truck!'
+        : '🎒 BACKPACK FULL — nobody in line wants these goods!';
     } else if (front && this.carrying[front.product] > 0 && !this.playerInSellZone()) {
       hint = `Take the ${PRODUCTS[front.product].icon} to the red truck`;
     } else if (front && front.product === 'egg' && this.carrying.egg === 0 && total > 0) {
       hint = 'Customer wants 🥚 — grab some by the coop!';
     } else if (total === 0) {
-      hint = 'Drag to move · run through the 🌾 wheat to harvest';
+      hint = `Drag on the ${this.save.joystickSide} side to move · run through the 🌾 wheat to harvest`;
     } else if (this.playerInSellZone()) {
       hint = 'Loading the truck… 🚚';
     } else {
@@ -1018,16 +1700,17 @@ export class Game {
     this.playerVelocity.lerp(desired, Math.min(1, deltaSec * 10));
 
     const pos = this.player.group.position;
+    const bounds = this.currentBounds();
     const nextX = THREE.MathUtils.clamp(
       pos.x + this.playerVelocity.x * deltaSec,
-      LAYOUT.bounds.minX,
-      LAYOUT.bounds.maxX,
+      bounds.minX,
+      bounds.maxX,
     );
     if (!this.collides(nextX, pos.z)) pos.x = nextX;
     const nextZ = THREE.MathUtils.clamp(
       pos.z + this.playerVelocity.z * deltaSec,
-      LAYOUT.bounds.minZ,
-      LAYOUT.bounds.maxZ,
+      bounds.minZ,
+      bounds.maxZ,
     );
     if (!this.collides(pos.x, nextZ)) pos.z = nextZ;
 
@@ -1047,20 +1730,65 @@ export class Game {
   /* ----------------------------- Effects / camera ----------------------------- */
 
   private updateEffects(deltaSec: number): void {
-    for (const item of [...this.flyItems]) {
-      item.t += deltaSec;
-      if (item.t < 0) continue;
-      const t = Math.min(1, item.t / item.duration);
-      item.object.position.lerpVectors(item.from, item.to, t);
-      item.object.position.y += Math.sin(t * Math.PI) * 1.5;
-      item.object.rotation.y += item.spin * deltaSec;
-      item.object.rotation.x += item.spin * 0.6 * deltaSec;
-      if (t >= 1) {
-        this.scene.remove(item.object);
-        this.flyItems = this.flyItems.filter((f) => f !== item);
+    const landStart = 0.72;
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      const effect = this.effects[i];
+      effect.t += deltaSec;
+      if (effect.t < 0) {
+        effect.object.visible = false;
+        if (effect.shadow) effect.shadow.visible = false;
+        continue;
+      }
+      effect.object.visible = true;
+      const progress = Math.min(1, effect.t / effect.duration);
+      const pos = effect.object.position;
+      if (progress < landStart) {
+        const travel = progress / landStart;
+        const spiralOffset = Math.sin(travel * Math.PI * 2) * effect.spiral * (1 - travel);
+        pos.x =
+          THREE.MathUtils.lerp(effect.from.x, effect.to.x, travel) + effect.perpX * spiralOffset;
+        pos.z =
+          THREE.MathUtils.lerp(effect.from.z, effect.to.z, travel) + effect.perpZ * spiralOffset;
+        pos.y =
+          effect.arcHeight > 0
+            ? THREE.MathUtils.lerp(effect.from.y, effect.to.y, travel) +
+              Math.sin(travel * Math.PI) * effect.arcHeight
+            : THREE.MathUtils.lerp(effect.from.y, effect.to.y, travel * travel);
+        const scale = THREE.MathUtils.lerp(effect.baseScale, effect.endScale, travel);
+        effect.object.scale.setScalar(scale);
+        effect.object.rotation.y += effect.spin * deltaSec;
+        effect.object.rotation.x += effect.spin * 0.55 * deltaSec;
+      } else {
+        // Landing: two diminishing bounces with squash-and-stretch.
+        const bounce = (progress - landStart) / (1 - landStart);
+        pos.x = effect.to.x;
+        pos.z = effect.to.z;
+        pos.y = effect.to.y + Math.abs(Math.sin(bounce * Math.PI * 2)) * (1 - bounce) * 0.3;
+        const squash = Math.sin(bounce * Math.PI * 2) * (1 - bounce);
+        effect.object.scale.set(
+          effect.endScale * (1 + squash * 0.16),
+          effect.endScale * (1 - squash * 0.22),
+          effect.endScale * (1 + squash * 0.16),
+        );
+        effect.object.rotation.x *= Math.max(0, 1 - deltaSec * 10);
+        effect.object.rotation.y += effect.spin * (1 - bounce) * deltaSec;
+      }
+      if (effect.shadow) {
+        effect.shadow.visible = pos.y < 7;
+        effect.shadow.position.set(pos.x, 0.06, pos.z);
+        const shadowScale = THREE.MathUtils.clamp(1.2 - Math.max(0, pos.y) * 0.1, 0.42, 1.15);
+        effect.shadow.scale.setScalar(shadowScale);
+      }
+      if (progress >= 1) {
+        this.effects.splice(i, 1);
+        this.releaseShadow(effect.shadow);
+        effect.object.scale.setScalar(effect.poolKey === 'none' ? 1 : effect.baseScale);
+        if (effect.poolKey !== 'none') this.releasePooledObject(effect.object, effect.poolKey);
+        effect.onArrive?.();
       }
     }
-    for (const float of [...this.floatTexts]) {
+    for (let i = this.floatTexts.length - 1; i >= 0; i--) {
+      const float = this.floatTexts[i];
       float.t += deltaSec;
       float.sprite.position.y += deltaSec * 1.35;
       const material = float.sprite.material as THREE.SpriteMaterial;
@@ -1068,22 +1796,20 @@ export class Game {
       if (float.t >= 1.05) {
         this.scene.remove(float.sprite);
         disposeSprite(float.sprite);
-        this.floatTexts = this.floatTexts.filter((f) => f !== float);
+        this.floatTexts.splice(i, 1);
       }
     }
-    for (const dot of [...this.bursts]) {
+    for (let i = this.bursts.length - 1; i >= 0; i--) {
+      const dot = this.bursts[i];
       dot.t += deltaSec;
       dot.velocity.y -= 9.5 * deltaSec;
       dot.mesh.position.addScaledVector(dot.velocity, deltaSec);
       if (dot.t > 0.75 || dot.mesh.position.y < 0.05) {
-        this.scene.remove(dot.mesh);
-        this.bursts = this.bursts.filter((b) => b !== dot);
+        dot.mesh.removeFromParent();
+        dot.mesh.visible = false;
+        this.bursts.splice(i, 1);
+        this.burstPool.push(dot);
       }
-    }
-    // Cash pile gentle bob.
-    if (this.cashPileValue > 0) {
-      this.cashPileGroup.position.y = 0.1 + Math.sin(performance.now() * 0.004) * 0.05;
-      this.cashPileGroup.rotation.y += deltaSec * 0.7;
     }
   }
 
@@ -1106,16 +1832,18 @@ export class Game {
     this.renderer.setSize(width, height);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    if (this.joyPointerId === null) this.positionIdleJoystick();
   }
 
   /* ----------------------------- Loop ----------------------------- */
 
   private frame(): void {
     const deltaSec = Math.min(this.clock.getDelta(), 0.05);
-    if (!this.paused) {
+    if (!this.paused && !this.gameOver) {
       this.updatePlayer(deltaSec);
       this.updateWheat(deltaSec);
       this.updateEggs(deltaSec * 1000);
+      this.updateProducers(deltaSec * 1000);
       this.updateSelling(deltaSec * 1000);
       this.updateCashCollection();
       this.updateCustomers(deltaSec);
@@ -1125,6 +1853,7 @@ export class Game {
         this.spawnCustomer();
         this.spawnTimerMs = TUNING.customers.spawnIntervalMs;
       }
+      this.updateDeadlock(deltaSec * 1000);
       this.hintTimerMs -= deltaSec * 1000;
       if (this.hintTimerMs <= 0) {
         this.updateHint();
