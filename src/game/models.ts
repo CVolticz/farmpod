@@ -1,0 +1,438 @@
+import * as THREE from 'three';
+import type { ProductId } from '../config';
+
+/**
+ * Chunky low-poly models built from primitives — no external assets.
+ * Every model origin is at ground level (y=0), front facing +Z.
+ */
+
+const materialCache = new Map<number, THREE.MeshStandardMaterial>();
+
+export function mat(color: number): THREE.MeshStandardMaterial {
+  let material = materialCache.get(color);
+  if (!material) {
+    material = new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, flatShading: true });
+    materialCache.set(color, material);
+  }
+  return material;
+}
+
+function mesh(
+  geometry: THREE.BufferGeometry,
+  color: number,
+  x = 0,
+  y = 0,
+  z = 0,
+): THREE.Mesh {
+  const m = new THREE.Mesh(geometry, mat(color));
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  return m;
+}
+
+function box(w: number, h: number, d: number, color: number, x = 0, y = 0, z = 0): THREE.Mesh {
+  return mesh(new THREE.BoxGeometry(w, h, d), color, x, y, z);
+}
+
+function ball(r: number, color: number, x = 0, y = 0, z = 0): THREE.Mesh {
+  return mesh(new THREE.SphereGeometry(r, 18, 14), color, x, y, z);
+}
+
+function capsule(r: number, length: number, color: number, x = 0, y = 0, z = 0): THREE.Mesh {
+  return mesh(new THREE.CapsuleGeometry(r, length, 6, 12), color, x, y, z);
+}
+
+/* ------------------------------- People ------------------------------- */
+
+export interface Person {
+  group: THREE.Group;
+  /** Inner group that leans/bobs; stack + bubbles attach to `group`, not this. */
+  body: THREE.Group;
+  legL: THREE.Group;
+  legR: THREE.Group;
+  armL: THREE.Group;
+  armR: THREE.Group;
+  phase: number;
+  /** Current facing angle (radians, rotation.y). */
+  facing: number;
+}
+
+export interface PersonPalette {
+  skin: number;
+  shirt: number;
+  pants: number;
+  hair: number;
+  hat?: boolean;
+}
+
+export const CUSTOMER_PALETTES: PersonPalette[] = [
+  { skin: 0xf2c79b, shirt: 0xff9800, pants: 0x607d8b, hair: 0x263238 },
+  { skin: 0x8d5524, shirt: 0x26a69a, pants: 0x37474f, hair: 0x120a06 },
+  { skin: 0xffdbac, shirt: 0xef5350, pants: 0x283593, hair: 0x6d4c41 },
+  { skin: 0xc68642, shirt: 0x7e57c2, pants: 0x263238, hair: 0x1a1a1a },
+  { skin: 0xf1c27d, shirt: 0x42a5f5, pants: 0x5d4037, hair: 0xf9a825 },
+  { skin: 0xe0ac69, shirt: 0xec407a, pants: 0x37474f, hair: 0x3e2723 },
+];
+
+export function createPerson(palette: PersonPalette): Person {
+  const body = new THREE.Group();
+
+  // Legs pivot at the hip so they can swing.
+  const makeLeg = (side: number): THREE.Group => {
+    const hip = new THREE.Group();
+    hip.position.set(0.17 * side, 0.82, 0);
+    const leg = capsule(0.15, 0.42, palette.pants, 0, -0.34, 0);
+    const shoe = box(0.24, 0.13, 0.38, 0x4e342e, 0, -0.74, 0.06);
+    hip.add(leg, shoe);
+    return hip;
+  };
+  const legL = makeLeg(-1);
+  const legR = makeLeg(1);
+
+  // Arms pivot at the shoulder.
+  const makeArm = (side: number): THREE.Group => {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(0.5 * side, 1.42, 0);
+    const arm = capsule(0.13, 0.4, palette.shirt, 0.05 * side, -0.32, 0);
+    const hand = ball(0.13, palette.skin, 0.08 * side, -0.66, 0);
+    shoulder.add(arm, hand);
+    shoulder.rotation.z = 0.14 * side;
+    return shoulder;
+  };
+  const armL = makeArm(-1);
+  const armR = makeArm(1);
+
+  // Torso: overalls (pants color) with a shirt chest.
+  const hips = capsule(0.4, 0.28, palette.pants, 0, 0.95, 0);
+  hips.scale.set(1, 1, 0.78);
+  const chest = capsule(0.42, 0.34, palette.shirt, 0, 1.32, 0);
+  chest.scale.set(1.05, 1, 0.8);
+  const bib = box(0.46, 0.42, 0.1, palette.pants, 0, 1.22, 0.3);
+  const buttonL = ball(0.05, 0xffd43b, -0.16, 1.4, 0.36);
+  const buttonR = ball(0.05, 0xffd43b, 0.16, 1.4, 0.36);
+
+  // Big friendly head.
+  const head = ball(0.44, palette.skin, 0, 1.98, 0);
+  const eyeL = ball(0.055, 0x263238, -0.15, 2.02, 0.4);
+  const eyeR = ball(0.055, 0x263238, 0.15, 2.02, 0.4);
+  const nose = ball(0.07, palette.skin, 0, 1.92, 0.44);
+  const cheekL = ball(0.09, 0xff8a80, -0.28, 1.88, 0.34);
+  cheekL.scale.set(1, 0.7, 0.5);
+  const cheekR = ball(0.09, 0xff8a80, 0.28, 1.88, 0.34);
+  cheekR.scale.set(1, 0.7, 0.5);
+
+  body.add(legL, legR, armL, armR, hips, chest, bib, buttonL, buttonR, head, eyeL, eyeR, nose, cheekL, cheekR);
+
+  if (palette.hat) {
+    const brim = mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.07, 20), 0xf6c453, 0, 2.3, 0);
+    const dome = ball(0.38, 0xffd166, 0, 2.36, 0);
+    dome.scale.set(1, 0.72, 1);
+    const band = mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.12, 20), 0xd96f1e, 0, 2.32, 0);
+    body.add(brim, dome, band);
+  } else {
+    const hair = ball(0.46, palette.hair, 0, 2.1, -0.05);
+    hair.scale.set(1, 0.82, 1);
+    body.add(hair);
+  }
+
+  const group = new THREE.Group();
+  group.add(body);
+  return { group, body, legL, legR, armL, armR, phase: Math.random() * Math.PI * 2, facing: 0 };
+}
+
+/**
+ * Walk cycle: limb swing + bob + forward lean, scaled by speed factor (0..1).
+ * Call every frame; blends back to idle when speedFactor is 0.
+ */
+export function animatePerson(person: Person, speedFactor: number, deltaSec: number): void {
+  person.phase += deltaSec * (4 + speedFactor * 7) * Math.min(1, speedFactor * 3);
+  const swing = Math.sin(person.phase) * 0.8 * speedFactor;
+  person.legL.rotation.x = swing;
+  person.legR.rotation.x = -swing;
+  person.armL.rotation.x = -swing * 0.85;
+  person.armR.rotation.x = swing * 0.85;
+  person.body.position.y = Math.abs(Math.cos(person.phase)) * 0.11 * speedFactor;
+  person.body.rotation.x = THREE.MathUtils.lerp(person.body.rotation.x, speedFactor * 0.17, 0.12);
+}
+
+/** Smoothly turn a person toward a movement direction. */
+export function faceDirection(person: Person, dx: number, dz: number, deltaSec: number): void {
+  if (Math.hypot(dx, dz) < 0.01) return;
+  const target = Math.atan2(dx, dz);
+  let diff = target - person.facing;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  person.facing += diff * Math.min(1, deltaSec * 11);
+  person.group.rotation.y = person.facing;
+}
+
+/* ------------------------------- Items ------------------------------- */
+
+/** A hay bale (wheat) or egg, origin at center. */
+export function createItem(product: ProductId): THREE.Group {
+  const group = new THREE.Group();
+  if (product === 'wheat') {
+    const bale = mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.62, 14), 0xf2c14e);
+    bale.rotation.z = Math.PI / 2;
+    const bandL = mesh(new THREE.TorusGeometry(0.305, 0.035, 8, 20), 0xd9a441, -0.18, 0, 0);
+    bandL.rotation.y = Math.PI / 2;
+    const bandR = bandL.clone();
+    bandR.position.x = 0.18;
+    group.add(bale, bandL, bandR);
+  } else {
+    const egg = ball(0.24, 0xfff6e8);
+    egg.scale.set(0.88, 1.12, 0.88);
+    group.add(egg);
+  }
+  return group;
+}
+
+/** A stack of cash: green bill bundles. Height grows with value tier. */
+export function createCashPile(value: number): THREE.Group {
+  const group = new THREE.Group();
+  const bundles = Math.max(1, Math.min(9, Math.ceil(value / 18)));
+  for (let i = 0; i < bundles; i++) {
+    const col = i % 3;
+    const row = Math.floor(i / 3);
+    const bundle = new THREE.Group();
+    bundle.add(box(0.62, 0.16, 0.34, 0x37b24d, 0, 0.08, 0));
+    bundle.add(box(0.64, 0.05, 0.36, 0x2b8a3e, 0, 0.17, 0));
+    bundle.add(box(0.14, 0.19, 0.36, 0xfff3d6, 0, 0.09, 0));
+    bundle.position.set((col - 1) * 0.68, row * 0.2, (row % 2) * 0.12 - 0.06);
+    bundle.rotation.y = (i % 3 - 1) * 0.16;
+    group.add(bundle);
+  }
+  return group;
+}
+
+/* ------------------------------- Buildings ------------------------------- */
+
+function prismRoof(width: number, height: number, depth: number, color: number): THREE.Mesh {
+  const shape = new THREE.Shape();
+  shape.moveTo(-width / 2, 0);
+  shape.lineTo(width / 2, 0);
+  shape.lineTo(0, height);
+  shape.closePath();
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+  geometry.translate(0, 0, -depth / 2);
+  return mesh(geometry, color);
+}
+
+export function createBarn(): THREE.Group {
+  const barn = new THREE.Group();
+
+  // Silo.
+  const silo = mesh(new THREE.CylinderGeometry(0.95, 0.95, 5.6, 18), 0xe8e2d4, -3.1, 2.8, -0.4);
+  const siloTop = ball(0.98, 0xc94f38, -3.1, 5.6, -0.4);
+  siloTop.scale.set(1, 0.62, 1);
+  barn.add(silo, siloTop);
+
+  // Body + roof.
+  barn.add(box(4.6, 3.1, 3.8, 0xd84335, 0, 1.55, 0));
+  const roof = prismRoof(5.3, 1.9, 4.4, 0xa8522a);
+  roof.position.y = 3.05;
+  barn.add(roof);
+  // Gable (front triangle under roof).
+  const gable = prismRoof(4.6, 1.65, 0.18, 0xd84335);
+  gable.position.set(0, 3.05, 1.82);
+  barn.add(gable);
+
+  // White corner trim.
+  for (const sx of [-1, 1]) {
+    barn.add(box(0.22, 3.1, 0.22, 0xfff8ec, 2.24 * sx, 1.55, 1.84));
+  }
+  barn.add(box(4.7, 0.22, 0.14, 0xfff8ec, 0, 3.02, 1.92));
+
+  // Big doors with X braces.
+  barn.add(box(2.2, 2.3, 0.12, 0xb93428, 0, 1.15, 1.93));
+  barn.add(box(2.34, 0.16, 0.16, 0xfff8ec, 0, 2.32, 1.95));
+  barn.add(box(0.14, 2.3, 0.16, 0xfff8ec, 0, 1.15, 1.95));
+  for (const sx of [-1, 1]) {
+    for (const flip of [-1, 1]) {
+      const brace = box(0.13, 2.55, 0.08, 0xfff8ec, 0.55 * sx, 1.15, 2.0);
+      brace.rotation.z = flip * 0.46 * sx;
+      barn.add(brace);
+    }
+  }
+
+  // Loft window.
+  barn.add(box(0.85, 0.85, 0.12, 0xfff8ec, 0, 3.75, 1.95));
+  barn.add(box(0.65, 0.65, 0.14, 0x7ec8e3, 0, 3.75, 1.96));
+
+  // Hay bales beside the barn.
+  const bale1 = createItem('wheat');
+  bale1.position.set(3.1, 0.3, 1.6);
+  bale1.scale.setScalar(1.5);
+  const bale2 = createItem('wheat');
+  bale2.position.set(3.0, 1.05, 1.5);
+  bale2.scale.setScalar(1.35);
+  bale2.rotation.y = 0.5;
+  barn.add(bale1, bale2);
+  return barn;
+}
+
+export function createCoop(): THREE.Group {
+  const coop = new THREE.Group();
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      coop.add(box(0.18, 0.9, 0.18, 0x8a5a2b, 1.05 * sx, 0.45, 0.75 * sz));
+    }
+  }
+  coop.add(box(2.7, 1.7, 2.0, 0xf7d774, 0, 1.75, 0));
+  const roof = prismRoof(3.2, 1.1, 2.5, 0xc94f38);
+  roof.position.y = 2.58;
+  coop.add(roof);
+  // Door hole + ramp.
+  coop.add(box(0.85, 1.05, 0.1, 0x4e342e, 0, 1.55, 1.02));
+  const ramp = box(0.85, 0.09, 1.7, 0xb07a3f, 0, 0.55, 1.75);
+  ramp.rotation.x = 0.62;
+  coop.add(ramp);
+  // Round window.
+  const windowRing = mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.1, 18), 0xfff8ec, -0.85, 2.0, 1.02);
+  windowRing.rotation.x = Math.PI / 2;
+  const windowGlass = mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.12, 18), 0x7ec8e3, -0.85, 2.0, 1.03);
+  windowGlass.rotation.x = Math.PI / 2;
+  coop.add(windowRing, windowGlass);
+  return coop;
+}
+
+export function createChicken(): THREE.Group {
+  const chicken = new THREE.Group();
+  const body = ball(0.34, 0xffffff, 0, 0.36, 0);
+  body.scale.set(0.9, 0.85, 1.1);
+  const head = ball(0.19, 0xffffff, 0, 0.68, 0.3);
+  const comb = ball(0.1, 0xe53935, 0, 0.86, 0.3);
+  const beak = mesh(new THREE.ConeGeometry(0.09, 0.22, 10), 0xff9800, 0, 0.66, 0.52);
+  beak.rotation.x = Math.PI / 2;
+  const tail = mesh(new THREE.ConeGeometry(0.2, 0.45, 10), 0xf1e6d2, 0, 0.55, -0.38);
+  tail.rotation.x = -0.8;
+  chicken.add(body, head, comb, beak, tail);
+  return chicken;
+}
+
+/** Red pickup truck — the sell point. Bed is at the back (-Z local). */
+export function createTruck(): { group: THREE.Group; bedAnchor: THREE.Vector3 } {
+  const truck = new THREE.Group();
+  const red = 0xd63a2e;
+
+  // Chassis + bed walls.
+  truck.add(box(1.9, 0.35, 4.6, 0x37474f, 0, 0.62, 0));
+  truck.add(box(1.9, 0.75, 2.5, red, 0, 1.05, -1.0)); // bed block
+  truck.add(box(1.62, 0.12, 2.22, 0x8a5a2b, 0, 1.46, -1.0)); // bed floor (visible)
+  for (const sx of [-1, 1]) {
+    truck.add(box(0.14, 0.5, 2.5, red, 0.88 * sx, 1.62, -1.0));
+  }
+  truck.add(box(1.9, 0.5, 0.14, red, 0, 1.62, -2.22)); // tailgate
+  truck.add(box(1.9, 0.5, 0.14, red, 0, 1.62, 0.22));
+
+  // Cab.
+  truck.add(box(1.85, 1.05, 1.7, red, 0, 1.3, 1.35));
+  const cabTop = box(1.7, 0.85, 1.45, red, 0, 2.2, 1.25);
+  truck.add(cabTop);
+  const windshield = box(1.5, 0.62, 0.08, 0x9fd8ef, 0, 2.28, 1.99);
+  windshield.rotation.x = -0.12;
+  truck.add(windshield);
+  for (const sx of [-1, 1]) {
+    truck.add(box(0.06, 0.55, 1.1, 0x9fd8ef, 0.87 * sx, 2.28, 1.25));
+    const light = ball(0.14, 0xfff3b0, 0.62 * sx, 1.25, 2.22);
+    truck.add(light);
+  }
+  truck.add(box(1.95, 0.28, 0.18, 0xcfd8dc, 0, 0.72, 2.32)); // bumper
+
+  // Wheels.
+  for (const sx of [-1, 1]) {
+    for (const z of [1.55, -1.55]) {
+      const wheel = mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.34, 18), 0x263238, 0.92 * sx, 0.46, z);
+      wheel.rotation.z = Math.PI / 2;
+      const hub = mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.37, 14), 0xcfd8dc, 0.92 * sx, 0.46, z);
+      hub.rotation.z = Math.PI / 2;
+      truck.add(wheel, hub);
+    }
+  }
+  return { group: truck, bedAnchor: new THREE.Vector3(0, 1.85, -1.0) };
+}
+
+/** Striped market stall (decorative, beside the truck). */
+export function createStall(): THREE.Group {
+  const stall = new THREE.Group();
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      stall.add(mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.3, 8), 0x7c5225, 1.25 * sx, 1.15, 0.7 * sz));
+    }
+  }
+  stall.add(box(2.7, 0.16, 1.6, 0xb07a3f, 0, 1.05, 0)); // counter top
+  stall.add(box(2.5, 0.95, 1.35, 0x9c6a33, 0, 0.52, 0));
+  // Striped canopy: alternating slats on a slope.
+  for (let i = 0; i < 7; i++) {
+    const slat = box(0.46, 0.07, 2.1, i % 2 ? 0xffffff : 0xef5350, -1.38 + i * 0.46, 2.42, 0);
+    slat.rotation.x = 0.24;
+    stall.add(slat);
+  }
+  // Crates of produce on the counter.
+  const crate1 = box(0.7, 0.35, 0.7, 0xb07a3f, -0.75, 1.3, 0);
+  const crate2 = box(0.7, 0.35, 0.7, 0xb07a3f, 0.65, 1.3, 0.1);
+  stall.add(crate1, crate2);
+  for (let i = 0; i < 4; i++) {
+    stall.add(ball(0.14, 0xe53935, -0.9 + (i % 2) * 0.3, 1.52, -0.14 + Math.floor(i / 2) * 0.3));
+    stall.add(ball(0.14, 0xff9800, 0.5 + (i % 2) * 0.3, 1.52, -0.04 + Math.floor(i / 2) * 0.3));
+  }
+  return stall;
+}
+
+export function createCrate(product: ProductId): THREE.Group {
+  const crate = new THREE.Group();
+  crate.add(box(1.15, 0.62, 1.15, 0xb07a3f, 0, 0.31, 0));
+  crate.add(box(1.22, 0.12, 1.22, 0x96652f, 0, 0.6, 0));
+  for (const [x, z] of [[-0.28, -0.2], [0.26, -0.24], [0, 0.28]] as const) {
+    const item = createItem(product);
+    item.position.set(x, 0.78, z);
+    item.scale.setScalar(0.9);
+    crate.add(item);
+  }
+  return crate;
+}
+
+/* ------------------------------- Nature / fences ------------------------------- */
+
+export function createTree(scale = 1): THREE.Group {
+  const tree = new THREE.Group();
+  tree.add(mesh(new THREE.CylinderGeometry(0.22, 0.32, 1.6, 10), 0x7a4a21, 0, 0.8, 0));
+  tree.add(ball(1.15, 0x3e9c35, -0.55, 2.15, 0));
+  tree.add(ball(1.15, 0x47ad3d, 0.55, 2.15, 0.1));
+  tree.add(ball(1.35, 0x54bd47, 0, 2.85, 0));
+  tree.add(ball(0.9, 0x65cc55, -0.3, 2.6, 0.45));
+  for (const [x, y, z] of [[-0.9, 2.5, 0.7], [0.7, 3.1, 0.75], [1.0, 2.0, 0.6], [-0.2, 2.2, 1.05]] as const) {
+    tree.add(ball(0.15, 0xe53935, x, y, z));
+  }
+  tree.scale.setScalar(scale);
+  return tree;
+}
+
+export function createPine(scale = 1): THREE.Group {
+  const pine = new THREE.Group();
+  pine.add(mesh(new THREE.CylinderGeometry(0.18, 0.26, 0.9, 10), 0x6d421c, 0, 0.45, 0));
+  pine.add(mesh(new THREE.ConeGeometry(1.25, 1.9, 12), 0x2e8b3a, 0, 1.65, 0));
+  pine.add(mesh(new THREE.ConeGeometry(0.95, 1.6, 12), 0x37a047, 0, 2.7, 0));
+  pine.add(mesh(new THREE.ConeGeometry(0.62, 1.3, 12), 0x43b455, 0, 3.65, 0));
+  pine.scale.setScalar(scale);
+  return pine;
+}
+
+/** White ranch fence run from (x1,z1) to (x2,z2). */
+export function createFence(x1: number, z1: number, x2: number, z2: number): THREE.Group {
+  const fence = new THREE.Group();
+  const length = Math.hypot(x2 - x1, z2 - z1);
+  const angle = Math.atan2(x2 - x1, z2 - z1);
+  const posts = Math.max(2, Math.round(length / 1.6) + 1);
+  for (let i = 0; i < posts; i++) {
+    const t = i / (posts - 1);
+    fence.add(box(0.16, 1.05, 0.16, 0xf7f3e8, x1 + (x2 - x1) * t, 0.52, z1 + (z2 - z1) * t));
+  }
+  for (const railY of [0.82, 0.45]) {
+    const rail = box(0.09, 0.15, length, 0xf7f3e8, (x1 + x2) / 2, railY, (z1 + z2) / 2);
+    rail.rotation.y = angle;
+    fence.add(rail);
+  }
+  return fence;
+}

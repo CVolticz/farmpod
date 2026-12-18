@@ -1,0 +1,238 @@
+# FarmPod 🌾
+
+A 3D mobile farm tycoon game: run through the wheat field to harvest bales,
+stack them in a wobbling tower on your back, load them into the red truck for
+queued customers, collect the cash pile, and buy upgrades.
+
+Built with **Three.js + TypeScript + Vite**, wrapped for iOS/Android with
+**Capacitor**. All models are chunky low-poly primitives built in code — no
+external art or audio assets. Progress saves to `localStorage`.
+
+## How to play
+
+- **Drag anywhere** — a floating joystick appears under your thumb and steers
+  the farmer (WASD / arrow keys work on desktop).
+- **Run through the wheat** to harvest it. Bales stack on your back; the
+  cleared swath regrows over time.
+- **Stand in the white ring by the red truck** to auto-sell to the front
+  customer. Bales fly into the truck bed one by one.
+- When an order is done, payment appears as a **cash pile on the green pad** —
+  walk over it to collect.
+- Spend cash in **⬆ Upgrades**: taller stack, faster boots, wider harvester,
+  better prices, and unlocking the chicken coop (eggs are the second product).
+
+## Run it
+
+Requires Node 20+ and pnpm.
+
+```bash
+pnpm install
+pnpm dev        # browser dev server (open the printed URL; use a phone-sized viewport)
+pnpm build      # typecheck + production build into dist/
+pnpm preview    # serve the production build locally
+```
+
+## Run on a phone (Capacitor)
+
+First, change the placeholder app id in `capacitor.config.ts`
+(`com.example.farmpod`) to a reverse-domain id you own — see the App Store
+section below for why this matters before you publish.
+
+```bash
+pnpm build
+npx cap add android   # first time only
+npx cap add ios       # first time only — requires a Mac with Xcode
+pnpm cap:sync         # rebuild web assets + sync into native projects
+pnpm cap:android      # build, sync, open Android Studio
+pnpm cap:ios          # build, sync, open Xcode
+```
+
+Android needs Android Studio + JDK; iOS needs a Mac with Xcode (you cannot
+build or submit iOS apps from Windows or Linux).
+
+## Project structure
+
+```
+src/
+  main.ts            Entry point; exposes `window.farmpod` for dev-console debugging
+  config.ts          ALL balance/tuning: products, upgrades, prices, timers (engine-agnostic)
+  save.ts            localStorage save/load (money, upgrade levels, mute, stats)
+  audio.ts           WebAudio blips, no audio files
+  ui.ts              HTML HUD + upgrade panel overlay
+  style.css          Overlay + joystick styling
+  game/
+    Game.ts          Gameplay + Three.js scene: movement, harvesting, customers,
+                     selling, cash pile, camera, effects
+    models.ts        Low-poly primitive models (people, barn, truck, coop, …)
+    sprites.ts       Canvas-texture bubbles (orders, stock, floating text)
+capacitor.config.ts  App id / name / web dir
+```
+
+Gameplay rules (economy, upgrades, save) live in `config.ts` / `save.ts` /
+`ui.ts` with no Three.js imports, so the renderer could be swapped without
+touching balance or progression.
+
+### Tuning
+
+Every number that affects game feel is in `src/config.ts`: product prices and
+order sizes, upgrade costs/growth, player speed/capacity, harvest radius,
+wheat regrow time, customer patience, and so on. Derived stats
+(`capacityFor`, `priceFor`, …) are computed there too — change the constants,
+not the call sites.
+
+### Add a new product
+
+1. Add it to `PRODUCTS` in `src/config.ts` (price, order quantity/weight, and
+   an `unlockUpgrade` if it shouldn't be available from the start).
+2. Give it a model in `createItem()` in `src/game/models.ts` (used for the
+   carry stack and fly-to-truck animation).
+3. Give it a source: either a harvestable field or a producer like the egg
+   crate in `Game.ts` (`updateEggs` is the template), and call
+   `addToStack(productId)` when the player collects it.
+4. Customers will start ordering it automatically (weighted by `orderWeight`).
+
+### Add a new upgrade
+
+1. Add a definition to `UPGRADES` in `src/config.ts` (name, icon, description,
+   base cost, cost growth, max level) and extend the `UpgradeId` union.
+2. Apply its effect where the stat is derived (prefer a `…For(levels)` helper
+   in `config.ts`) or in `buyUpgrade()` in `Game.ts` for one-time unlocks.
+3. It appears in the upgrade panel and saves automatically — no UI changes.
+
+## Ship it to the Apple App Store
+
+A practical checklist. Steps marked 💸 cost money, 🍎 need your Apple ID.
+
+### Prerequisites
+
+- 💸🍎 **Apple Developer Program membership — $99/year**, enrolled with your
+  Apple ID at [developer.apple.com](https://developer.apple.com/programs/).
+  Required to submit to the App Store (free accounts can only sideload to
+  your own devices for 7 days at a time).
+- **A Mac with Xcode** (free from the Mac App Store). iOS builds and App Store
+  uploads cannot be done from Windows or Linux — plan on a Mac, a borrowed
+  one, or a cloud Mac service.
+- This repo, with `pnpm install` done.
+
+### 1. Set a real bundle ID
+
+In `capacitor.config.ts`, change the placeholder:
+
+```ts
+appId: 'com.example.farmpod', // ← change this
+```
+
+to a reverse-domain ID you own, e.g. `com.yourdomain.farmpod`. This becomes
+the iOS **Bundle Identifier**; it must be unique across the App Store and
+**cannot be changed after the app is published**, so pick carefully. Also set
+`appName` to the display name you want under the icon.
+
+### 2. Add the iOS platform and open Xcode
+
+```bash
+pnpm build
+npx cap add ios     # first time only — generates the ios/ Xcode project
+npx cap sync ios    # after every web change: copy dist/ into the iOS app
+npx cap open ios    # opens Xcode
+```
+
+(`pnpm cap:ios` does build + sync + open in one go for later iterations.)
+
+### 3. Signing in Xcode
+
+🍎 In Xcode: select the **App** target → **Signing & Capabilities** → check
+**Automatically manage signing** and select your **Team** (your Developer
+Program account; sign in under Xcode → Settings → Accounts if it's not
+listed). Xcode creates the certificates/provisioning profiles for you. Make
+sure the Bundle Identifier matches the `appId` from step 1.
+
+### 4. App icon and splash screen
+
+- Replace the placeholder icons in
+  `ios/App/App/Assets.xcassets/AppIcon.appiconset` — simplest is one
+  **1024×1024 PNG** (no transparency, no rounded corners; Apple masks it).
+  The `@capacitor/assets` tool can generate every size from one source image:
+  `npx @capacitor/assets generate --ios` with a `resources/icon.png`.
+- Splash screen lives in `.../Splash.imageset`; same tool generates it from
+  `resources/splash.png` (2732×2732, logo centered with generous padding).
+
+### 5. Version and build numbers
+
+In Xcode target → **General**: **Version** is the user-facing number
+(e.g. `1.0.0`); **Build** must increase for every upload to App Store Connect
+(e.g. `1`, `2`, `3`…), even if the version stays the same.
+
+### 6. Test on a real device
+
+Plug in an iPhone, select it as the run destination in Xcode, and press ▶.
+Check: joystick feel, safe-area layout (notch/Dynamic Island), performance,
+and that progress survives killing and relaunching the app. The simulator is
+fine for layout, but touch feel and frame rate need real hardware.
+
+### 7. Create the app record in App Store Connect
+
+🍎 At [appstoreconnect.apple.com](https://appstoreconnect.apple.com):
+**My Apps → + → New App**. Pick iOS, the name **FarmPod** (must be unique on
+the store — have a fallback like "FarmPod Tycoon"), your bundle ID from
+step 1, and an SKU (any internal string, e.g. `farmpod-001`).
+
+### 8. Fill in the metadata
+
+- **Screenshots** (required): at minimum the 6.9″ iPhone size
+  (1320×2868 or 1290×2796); 6.5″ is also commonly required if you don't
+  provide 6.9″. Capture them from the simulator (⌘S) or a device — show
+  harvesting, the bale tower, and the truck, not menus. iPad screenshots are
+  only required if you enable iPad support.
+- **Description, keywords** (100 chars), **support URL** (a page where users
+  can reach you — a GitHub repo/issues page works), and a **privacy policy
+  URL** (required even if you collect nothing; a simple page stating that is
+  fine).
+- **Age rating**: complete the questionnaire — FarmPod as-is should land at
+  4+.
+- **App Privacy (nutrition labels)**: FarmPod currently stores progress only
+  in on-device `localStorage` and collects **no data**, so answer
+  **"Data Not Collected"** — keep this accurate if you ever add analytics,
+  ads, or accounts.
+- **Export compliance**: when uploading, Apple asks whether the app uses
+  encryption. FarmPod only uses standard HTTPS/OS crypto, so the usual answer
+  is that it qualifies for the exemption (no non-exempt encryption).
+
+### 9. Archive and upload
+
+In Xcode: select **Any iOS Device (arm64)** as the destination →
+**Product → Archive**. When the Organizer opens, **Distribute App → App Store
+Connect → Upload**. The build appears in App Store Connect after processing
+(usually 10–30 minutes; you'll get an email).
+
+### 10. TestFlight before you submit
+
+In App Store Connect → your app → **TestFlight**: add yourself as an internal
+tester (🍎 same Apple ID / team members, no review needed) and install the
+build via the TestFlight app. Play a full session on a real phone. External
+testers (up to 10,000) require a quick beta review first.
+
+### 11. Submit for review
+
+Back in the **App Store** tab: attach the uploaded build to the version,
+confirm pricing (free), then **Add for Review → Submit**. Typical review time
+is **24–48 hours** (sometimes a few days). If rejected, read the message in
+the Resolution Center — common first-timer reasons are missing metadata,
+broken support/privacy URLs, or guideline 4.2 ("minimum functionality") for
+web-wrapped apps; reply there, fix, bump the build number, re-upload, and
+resubmit. You don't need a new version number for a rejection fix, just a new
+build.
+
+### Google Play (short version)
+
+💸 One-time **$25** Play Console registration. `npx cap add android`, open in
+Android Studio, set a signing keystore (**back it up — losing it means you
+can't update the app**), build a signed **AAB** (Build → Generate Signed App
+Bundle), create the store listing (screenshots, data-safety form — again
+"no data collected" as-is), and roll out via internal testing → production.
+
+## Notes
+
+- No analytics, ads, accounts, or network calls. The only persisted data is
+  the local save (`farmpod-save-v2` in `localStorage`).
+- `window.farmpod` is exposed for dev-console debugging; remove it in
+  `src/main.ts` if you prefer a clean production build.
