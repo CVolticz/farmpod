@@ -169,47 +169,126 @@ export function faceDirection(person: Person, dx: number, dz: number, deltaSec: 
 
 /* ------------------------------- Items ------------------------------- */
 
-/** A sellable good (bale, egg, apple, milk bottle, pumpkin), origin at center. */
+/**
+ * Shared unit geometries for carried/dropped goods. Items are pooled by
+ * product in Game.ts, and their parts reuse these geometries + the cached
+ * materials above, so spawning a drop never allocates geometry/materials.
+ */
+const ITEM_GEO = {
+  box: new THREE.BoxGeometry(1, 1, 1),
+  sphere: new THREE.SphereGeometry(1, 16, 12),
+  cylinder: new THREE.CylinderGeometry(1, 1, 1, 16),
+  tapered: new THREE.CylinderGeometry(0.78, 1, 1, 16),
+  torus: new THREE.TorusGeometry(1, 0.09, 8, 24),
+  rock: new THREE.DodecahedronGeometry(1, 0),
+};
+
+const metalCache = new Map<number, THREE.MeshStandardMaterial>();
+function metal(color: number): THREE.MeshStandardMaterial {
+  let material = metalCache.get(color);
+  if (!material) {
+    material = new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.38,
+      metalness: 0.72,
+      flatShading: true,
+    });
+    metalCache.set(color, material);
+  }
+  return material;
+}
+
+function part(
+  geometry: THREE.BufferGeometry,
+  color: number,
+  x: number,
+  y: number,
+  z: number,
+  sx: number,
+  sy: number,
+  sz: number,
+  options: { rx?: number; ry?: number; rz?: number; cast?: boolean; metallic?: boolean } = {},
+): THREE.Mesh {
+  const m = new THREE.Mesh(geometry, options.metallic ? metal(color) : mat(color));
+  m.position.set(x, y, z);
+  m.scale.set(sx, sy, sz);
+  m.rotation.set(options.rx ?? 0, options.ry ?? 0, options.rz ?? 0);
+  // Only the main silhouette casts: a 30-high stack of multi-part goods
+  // would otherwise multiply shadow-pass draw calls for tiny details.
+  m.castShadow = options.cast ?? false;
+  m.receiveShadow = true;
+  return m;
+}
+
+/** Vertical space each good occupies in the carried stack. */
+export const ITEM_STACK_HEIGHTS: Record<ProductId, number> = {
+  wheat: 0.5,
+  egg: 0.4,
+  apple: 0.56,
+  milk: 0.74,
+  pumpkin: 0.62,
+};
+
+/**
+ * A sellable good, origin at center. Every product has its own silhouette
+ * and container so a mixed stack/drop reads at a glance:
+ * golden hay bale, egg tray, apple basket, milk can, ribbed pumpkin.
+ */
 export function createItem(product: ProductId): THREE.Group {
   const group = new THREE.Group();
   group.userData.product = product;
+  group.userData.stackHeight = ITEM_STACK_HEIGHTS[product];
   if (product === 'wheat') {
-    const bale = mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.62, 14), 0xf2c14e);
-    bale.rotation.z = Math.PI / 2;
-    const bandL = mesh(new THREE.TorusGeometry(0.305, 0.035, 8, 20), 0xd9a441, -0.18, 0, 0);
-    bandL.rotation.y = Math.PI / 2;
-    const bandR = bandL.clone();
-    bandR.position.x = 0.18;
-    group.add(bale, bandL, bandR);
-  } else if (product === 'egg') {
-    const egg = ball(0.24, 0xfff6e8);
-    egg.scale.set(0.88, 1.12, 0.88);
-    group.add(egg);
-  } else if (product === 'apple') {
-    group.add(ball(0.27, 0xe53935));
-    group.add(mesh(new THREE.CylinderGeometry(0.035, 0.045, 0.24, 6), 0x6d421c, 0, 0.32, 0));
-    const leaf = ball(0.13, 0x43a047, 0.14, 0.36, 0);
-    leaf.scale.set(1.3, 0.45, 0.7);
-    leaf.rotation.z = -0.5;
-    group.add(leaf);
-  } else if (product === 'milk') {
-    group.add(mesh(new THREE.CylinderGeometry(0.19, 0.22, 0.55, 14), 0xffffff, 0, -0.05, 0));
-    group.add(mesh(new THREE.CylinderGeometry(0.1, 0.17, 0.22, 12), 0xf5f5f5, 0, 0.32, 0));
-    group.add(mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.1, 12), 0x42a5f5, 0, 0.47, 0));
-    group.add(box(0.3, 0.2, 0.02, 0x90caf9, 0, -0.05, 0.21));
-  } else {
-    const pumpkin = ball(0.34, 0xfb8c00);
-    pumpkin.scale.set(1, 0.82, 1);
-    group.add(pumpkin);
-    for (const angle of [0, Math.PI / 3, (2 * Math.PI) / 3]) {
-      const rib = mesh(new THREE.TorusGeometry(0.335, 0.025, 6, 24), 0xe65100);
-      rib.rotation.y = angle;
-      rib.scale.set(1, 0.82, 1);
-      group.add(rib);
+    // Rectangular golden hay bale with twine bands and straw-toned ends.
+    group.add(part(ITEM_GEO.box, 0xf2c14e, 0, 0, 0, 0.82, 0.48, 0.54, { cast: true }));
+    group.add(part(ITEM_GEO.box, 0xffd970, 0, 0.2, 0, 0.84, 0.1, 0.56));
+    for (const x of [-0.26, 0.26]) {
+      group.add(part(ITEM_GEO.box, 0xb97a1e, x, 0, 0, 0.07, 0.52, 0.58));
     }
-    const stem = mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.22, 7), 0x558b2f, 0, 0.34, 0);
-    stem.rotation.z = 0.25;
-    group.add(stem);
+    for (const x of [-0.42, 0.42]) {
+      group.add(part(ITEM_GEO.cylinder, 0xe8b84b, x, 0, 0, 0.2, 0.03, 0.2, { rz: Math.PI / 2 }));
+    }
+  } else if (product === 'egg') {
+    // Brown pulp tray holding six white eggs (2 x 3).
+    group.add(part(ITEM_GEO.box, 0xb08954, 0, -0.14, 0, 0.82, 0.14, 0.6, { cast: true }));
+    group.add(part(ITEM_GEO.box, 0x966f3f, 0, -0.05, 0, 0.88, 0.07, 0.66));
+    for (const x of [-0.26, 0, 0.26]) {
+      for (const z of [-0.15, 0.15]) {
+        group.add(part(ITEM_GEO.sphere, 0xfff8ec, x, 0.08, z, 0.13, 0.17, 0.13));
+      }
+    }
+  } else if (product === 'apple') {
+    // Woven basket of red apples with stems and a leaf.
+    group.add(part(ITEM_GEO.tapered, 0xa9743f, 0, -0.16, 0, 0.42, 0.34, 0.42, { cast: true }));
+    group.add(part(ITEM_GEO.torus, 0x7c5225, 0, 0.02, 0, 0.36, 0.36, 0.36, { rx: Math.PI / 2 }));
+    group.add(part(ITEM_GEO.box, 0x8a5a2b, 0, -0.18, 0.34, 0.62, 0.07, 0.05));
+    for (const [x, z] of [[-0.18, -0.12], [0.18, -0.12], [-0.16, 0.16], [0.17, 0.15], [0, 0.02]] as const) {
+      const y = x === 0 ? 0.22 : 0.12;
+      group.add(part(ITEM_GEO.sphere, 0xe53935, x, y, z, 0.17, 0.16, 0.17));
+      group.add(part(ITEM_GEO.cylinder, 0x6d421c, x, y + 0.18, z, 0.025, 0.13, 0.025, { rz: 0.18 }));
+    }
+    group.add(part(ITEM_GEO.sphere, 0x43a047, 0.13, 0.42, 0.02, 0.15, 0.05, 0.08, { rz: -0.45 }));
+  } else if (product === 'milk') {
+    // Galvanized milk can: silver body, blue band, neck, lid, side handles.
+    group.add(part(ITEM_GEO.cylinder, 0xcfd8dc, 0, -0.14, 0, 0.3, 0.56, 0.3, { cast: true, metallic: true }));
+    group.add(part(ITEM_GEO.cylinder, 0x42a5f5, 0, -0.16, 0, 0.315, 0.16, 0.315, { metallic: true }));
+    group.add(part(ITEM_GEO.tapered, 0xb0bec5, 0, 0.24, 0, 0.24, 0.22, 0.24, { metallic: true }));
+    group.add(part(ITEM_GEO.cylinder, 0x90a4ae, 0, 0.39, 0, 0.2, 0.09, 0.2, { metallic: true }));
+    group.add(part(ITEM_GEO.sphere, 0x78909c, 0, 0.47, 0, 0.09, 0.07, 0.09, { metallic: true }));
+    for (const sx of [-1, 1]) {
+      group.add(part(ITEM_GEO.torus, 0x90a4ae, 0.34 * sx, 0.02, 0, 0.14, 0.14, 0.14, {
+        ry: Math.PI / 2,
+        metallic: true,
+      }));
+    }
+  } else {
+    // Orange ribbed pumpkin with a curved stem and leaf.
+    group.add(part(ITEM_GEO.sphere, 0xfb8c00, 0, -0.03, 0, 0.4, 0.33, 0.4, { cast: true }));
+    for (const angle of [0, Math.PI / 3, (2 * Math.PI) / 3]) {
+      group.add(part(ITEM_GEO.torus, 0xe65100, 0, -0.03, 0, 0.39, 0.32, 0.39, { ry: angle }));
+    }
+    group.add(part(ITEM_GEO.cylinder, 0x558b2f, 0.03, 0.36, 0, 0.06, 0.24, 0.06, { rz: 0.28 }));
+    group.add(part(ITEM_GEO.sphere, 0x66bb3a, 0.2, 0.34, 0.05, 0.17, 0.05, 0.1, { rz: -0.4 }));
   }
   return group;
 }
@@ -469,27 +548,49 @@ export function createStall(): THREE.Group {
   sign.add(signFace);
   stall.add(sign);
 
-  // Crates of produce on the counter.
-  const crate1 = box(0.7, 0.35, 0.7, 0xb07a3f, -0.75, 1.3, 0);
-  const crate2 = box(0.7, 0.35, 0.7, 0xb07a3f, 0.65, 1.3, 0.1);
-  stall.add(crate1, crate2);
-  for (let i = 0; i < 4; i++) {
-    stall.add(ball(0.14, 0xe53935, -0.9 + (i % 2) * 0.3, 1.52, -0.14 + Math.floor(i / 2) * 0.3));
-    stall.add(ball(0.14, 0xff9800, 0.5 + (i % 2) * 0.3, 1.52, -0.04 + Math.floor(i / 2) * 0.3));
-  }
+  // Actual produce on the counter: an apple basket and an egg tray.
+  const apples = createItem('apple');
+  apples.position.set(-0.78, 1.38, 0);
+  apples.rotation.y = 0.4;
+  const eggs = createItem('egg');
+  eggs.position.set(0.68, 1.32, 0.08);
+  eggs.rotation.y = -0.3;
+  const pumpkin = createItem('pumpkin');
+  pumpkin.position.set(0.02, 1.42, -0.32);
+  pumpkin.scale.setScalar(0.82);
+  stall.add(apples, eggs, pumpkin);
   return stall;
 }
 
+/**
+ * Producer stock display: a low wooden pallet holding up to three of the
+ * actual product (egg trays / apple baskets / milk cans / pumpkins).
+ * `userData.stockItems` lets Game.ts show/hide items with stock level.
+ */
 export function createCrate(product: ProductId): THREE.Group {
   const crate = new THREE.Group();
-  crate.add(box(1.15, 0.62, 1.15, 0xb07a3f, 0, 0.31, 0));
-  crate.add(box(1.22, 0.12, 1.22, 0x96652f, 0, 0.6, 0));
-  for (const [x, z] of [[-0.28, -0.2], [0.26, -0.24], [0, 0.28]] as const) {
-    const item = createItem(product);
-    item.position.set(x, 0.78, z);
-    item.scale.setScalar(0.9);
-    crate.add(item);
+  crate.userData.product = product;
+  for (const z of [-0.42, 0, 0.42]) {
+    crate.add(part(ITEM_GEO.box, 0xb07a3f, 0, 0.09, z, 1.5, 0.12, 0.3, { cast: true }));
   }
+  for (const x of [-0.62, 0.62]) {
+    crate.add(part(ITEM_GEO.box, 0x96652f, x, 0.2, 0, 0.14, 0.12, 1.15));
+  }
+  const stockItems: THREE.Group[] = [];
+  const spots: [number, number, number, number][] = [
+    [-0.42, 0.42, -0.22, 0.35],
+    [0.42, 0.42, -0.18, -0.3],
+    [0, 0.78, 0.3, 0.12],
+  ];
+  for (const [x, y, z, rot] of spots) {
+    const item = createItem(product);
+    item.position.set(x, y, z);
+    item.rotation.y = rot;
+    item.scale.setScalar(0.95);
+    crate.add(item);
+    stockItems.push(item);
+  }
+  crate.userData.stockItems = stockItems;
   return crate;
 }
 
@@ -677,28 +778,54 @@ export function createWeapon(id: WeaponId): THREE.Group {
   return g;
 }
 
-/** Small resource drop visual (log / stone chunk / iron nugget). */
+/**
+ * Resource drop visual, origin at center: tied log bundle (wood), gray
+ * rock chunks (stone), dark ore chunk with orange metallic flecks (iron).
+ * Pooled by resource type in Game.ts; parts share ITEM_GEO + materials.
+ */
 export function createResourceItem(resource: ResourceId): THREE.Group {
   const g = new THREE.Group();
+  g.userData.resource = resource;
   if (resource === 'wood') {
-    const log = mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.72, 10), 0xa9743f);
-    log.rotation.z = Math.PI / 2;
-    g.add(log);
-    for (const sx of [-1, 1]) {
-      const end = mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.04, 10), 0xe8c48a, 0.37 * sx, 0, 0);
-      end.rotation.z = Math.PI / 2;
-      g.add(end);
+    for (const [y, z] of [[-0.1, -0.16], [-0.1, 0.16], [0.14, 0]] as const) {
+      g.add(part(ITEM_GEO.cylinder, 0xa9743f, 0, y, z, 0.15, 0.78, 0.15, {
+        rz: Math.PI / 2,
+        cast: y > 0,
+      }));
+      for (const sx of [-1, 1]) {
+        g.add(part(ITEM_GEO.cylinder, 0xe8c48a, 0.4 * sx, y, z, 0.13, 0.035, 0.13, {
+          rz: Math.PI / 2,
+        }));
+      }
+    }
+    for (const x of [-0.22, 0.22]) {
+      g.add(part(ITEM_GEO.torus, 0x6d421c, x, 0.02, 0, 0.3, 0.3, 0.3, { ry: Math.PI / 2 }));
     }
   } else if (resource === 'stone') {
-    const rock = mesh(new THREE.DodecahedronGeometry(0.3, 0), 0x9e9e9e);
-    rock.rotation.set(0.5, 0.9, 0.2);
-    g.add(rock);
+    const main = part(ITEM_GEO.rock, 0x9e9e9e, 0, 0, 0, 0.34, 0.3, 0.34, { cast: true });
+    main.rotation.set(0.5, 0.9, 0.2);
+    g.add(main);
+    const side = part(ITEM_GEO.rock, 0x8a8a8a, 0.3, -0.14, 0.14, 0.2, 0.18, 0.2);
+    side.rotation.set(1.1, 0.3, 0.6);
+    g.add(side);
+    const top = part(ITEM_GEO.rock, 0xbdbdbd, -0.2, 0.18, -0.08, 0.17, 0.15, 0.17);
+    top.rotation.set(0.2, 1.6, 0.9);
+    g.add(top);
   } else {
-    const nugget = mesh(new THREE.DodecahedronGeometry(0.28, 0), 0x8d8577);
+    const nugget = part(ITEM_GEO.rock, 0x6e6259, 0, 0, 0, 0.34, 0.3, 0.34, { cast: true });
     nugget.rotation.set(0.3, 1.2, 0.5);
     g.add(nugget);
-    g.add(ball(0.13, 0xd97b36, 0.12, 0.14, 0.16));
-    g.add(ball(0.1, 0xffa726, -0.14, 0.08, 0.18));
+    const side = part(ITEM_GEO.rock, 0x7d7166, 0.3, -0.16, 0.1, 0.19, 0.17, 0.19);
+    side.rotation.set(0.9, 0.4, 1.2);
+    g.add(side);
+    for (const [x, y, z, r] of [
+      [0.14, 0.16, 0.2, 0.11],
+      [-0.16, 0.08, 0.22, 0.09],
+      [0.02, 0.28, 0.05, 0.08],
+      [0.26, -0.02, 0.18, 0.07],
+    ] as const) {
+      g.add(part(ITEM_GEO.sphere, 0xff8f2e, x, y, z, r, r * 0.8, r, { metallic: true }));
+    }
   }
   return g;
 }

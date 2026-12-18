@@ -12,6 +12,10 @@ export interface DeadlockState {
   queuedProducts: ProductId[];
   cashOnPad: number;
   pendingCash: number;
+  /** Units currently held in the sell drop area / cash pad. */
+  dropAreaUnits?: number;
+  /** Drop area capacity (DROP_AREA_CAPACITY); full only at this many units. */
+  dropAreaCapacity?: number;
   money: number;
   levels: Record<UpgradeId, number>;
   customersWalkingIn: boolean;
@@ -47,6 +51,13 @@ export function isBackpackDeadlocked(state: DeadlockState): boolean {
   if (hasSellableItem) return false;
 
   if (state.cashOnPad > 0 || state.pendingCash > 0) return false;
+  // A full drop area resolves by collecting the cash pile — not a deadlock.
+  if (
+    state.dropAreaCapacity !== undefined &&
+    (state.dropAreaUnits ?? 0) >= state.dropAreaCapacity
+  ) {
+    return false;
+  }
   if (canAffordHelpfulUpgrade(state.money, state.levels)) return false;
 
   // Transient states that may resolve on their own — never game-over yet.

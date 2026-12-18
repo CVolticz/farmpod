@@ -17,7 +17,12 @@ external art or audio assets. Progress saves to `localStorage`.
 - **Run through the wheat** to harvest it. Bales stack on your back; the
   cleared swath regrows over time.
 - **Stand in the white ring by the red truck** to auto-sell to the front
-  customer. Bales fly into the truck bed one by one.
+  customer. Goods fly into the truck bed in parallel batches — every product
+  looks like itself in the stack and in flight (hay bale, egg tray, apple
+  basket, milk can, pumpkin; log bundles / stone / iron ore from the forest).
+  Producer stockpiles and the sell drop area each hold **100 units**
+  (`DROP_AREA_CAPACITY` in `src/config.ts`), so dropping stays smooth and
+  non-blocking; backpack carry capacity is separate and upgradeable.
 - When an order is done, payment appears as a **cash pile on the green pad** —
   walk over it to collect.
 - Spend cash in **⬆ Upgrades**: taller stack, faster boots, wider harvester,

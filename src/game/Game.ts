@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import {
   COMBAT,
   CREATURES,
+  DROP_AREA_CAPACITY,
+  RESOURCES,
   FOREST_LOTS,
   LEVELS,
   PRODUCTS,
@@ -60,6 +62,7 @@ import {
   createTruck,
   createWeapon,
   faceDirection,
+  ITEM_STACK_HEIGHTS,
   mat,
   type Person,
 } from './models';
@@ -140,7 +143,7 @@ interface Customer {
   exit: THREE.Vector3;
 }
 
-type EffectPoolKey = ProductId | 'bill' | 'bundle' | 'none';
+type EffectPoolKey = ProductId | `resource:${ResourceId}` | 'bill' | 'bundle' | 'none';
 
 interface DropEffect {
   kind: 'item' | 'sell' | 'cashDeploy' | 'cashCollect';
@@ -168,6 +171,7 @@ interface FloatText {
 
 interface Producer {
   product: ProductId;
+  crate: THREE.Group;
   x: number;
   z: number;
   stock: number;
@@ -257,12 +261,19 @@ export class Game {
   private stalkOffsets: { dx: number; dz: number; tilt: number; scale: number }[] = [];
   private harvestPopupCount = 0;
   private harvestPopupTimer = 0;
+  /** Aggregated +N popups per product/resource so parallel drops stay readable. */
+  private popupQueue = new Map<
+    string,
+    { count: number; icon: string; color: string; pos: THREE.Vector3 }
+  >();
+  private popupTimer = 0;
 
   private producers: Producer[] = [];
   private fenceGroup = new THREE.Group();
   private eggStock = 0;
   private eggTimerMs = 0;
   private eggBubble!: Bubble;
+  private eggCrate!: THREE.Group;
   private coopLock!: THREE.Group;
   private coopSign!: Bubble;
 
@@ -273,6 +284,8 @@ export class Game {
   private pickupTimerMs = 0;
   private pendingCash = 0;
   private cashPileValue = 0;
+  /** Sold units whose cash still sits in the drop area (cap: DROP_AREA_CAPACITY). */
+  private cashPadUnits = 0;
   private cashPileGroup = new THREE.Group();
   private truckBed = new THREE.Vector3();
 
@@ -308,6 +321,7 @@ export class Game {
     milk: [],
     pumpkin: [],
   };
+  private resourcePools: Record<ResourceId, THREE.Group[]> = { wood: [], stone: [], iron: [] };
   private billPool: THREE.Mesh[] = [];
   private bundlePool: THREE.Group[] = [];
   private shadowPool: THREE.Mesh[] = [];
@@ -523,10 +537,10 @@ export class Game {
       chicken.rotation.y = rot;
       this.scene.add(chicken);
     }
-    const crate = createCrate('egg');
-    crate.position.set(LAYOUT.eggCrate.x, 0, LAYOUT.eggCrate.z);
-    crate.rotation.y = 0.4;
-    this.scene.add(crate);
+    this.eggCrate = createCrate('egg');
+    this.eggCrate.position.set(LAYOUT.eggCrate.x, 0, LAYOUT.eggCrate.z);
+    this.eggCrate.rotation.y = 0.4;
+    this.scene.add(this.eggCrate);
 
     // Coop lock overlay + sign (hidden once unlocked).
     this.coopLock = new THREE.Group();
@@ -650,6 +664,7 @@ export class Game {
     this.scene.add(bubble.sprite);
     const producer: Producer = {
       product,
+      crate,
       x: cratePos.x,
       z: cratePos.z,
       stock: 0,
@@ -663,10 +678,23 @@ export class Game {
     this.refreshProducerBubble(producer);
   }
 
+  /** Show 0-3 product models on a producer pallet, scaled by stock level. */
+  private refreshCrateStock(crate: THREE.Group, stock: number, stockCap: number): void {
+    const items = (crate.userData.stockItems as THREE.Group[] | undefined) ?? [];
+    const shown =
+      stock <= 0 ? 0 : Math.max(1, Math.ceil((Math.min(stock, stockCap) / stockCap) * items.length));
+    items.forEach((item, i) => {
+      item.visible = i < shown;
+    });
+  }
+
   private refreshProducerBubble(producer: Producer): void {
     const def = PRODUCTS[producer.product];
     const full = producer.stock >= producer.stockCap;
-    producer.bubble.setText(`${def.icon} ${producer.stock}${full ? ' MAX' : ''}`);
+    producer.bubble.setText(
+      `${def.icon} ${producer.stock}/${producer.stockCap}${full ? ' MAX' : ''}`,
+    );
+    this.refreshCrateStock(producer.crate, producer.stock, producer.stockCap);
   }
 
   private buildExpansionPlots(): void {
@@ -684,7 +712,7 @@ export class Game {
       this.scene.add(tree);
     }
     const orchardLock = this.makePlotLock(LAYOUT.orchard.x, LAYOUT.orchard.z, 5.8, 7.8, '🔒 Lv 3 🍎');
-    this.addProducer('apple', LAYOUT.appleCrate, 3200, 8, orchardLock);
+    this.addProducer('apple', LAYOUT.appleCrate, 3200, DROP_AREA_CAPACITY, orchardLock);
 
     // Lv 4 — cow pasture (southwest).
     this.groundPlane(5.6, 7.2, 0x74b944, LAYOUT.pasture.x, LAYOUT.pasture.z, 0.018, -0.08);
@@ -699,7 +727,7 @@ export class Game {
       this.scene.add(cow);
     }
     const pastureLock = this.makePlotLock(LAYOUT.pasture.x, LAYOUT.pasture.z, 5.8, 7.4, '🔒 Lv 4 🥛');
-    this.addProducer('milk', LAYOUT.milkCrate, 4200, 7, pastureLock);
+    this.addProducer('milk', LAYOUT.milkCrate, 4200, DROP_AREA_CAPACITY, pastureLock);
 
     // Lv 5 — pumpkin patch (south).
     this.groundPlane(9.5, 5.2, 0x8a5a33, LAYOUT.pumpkinPatch.x, LAYOUT.pumpkinPatch.z, 0.02, 0.06);
@@ -731,7 +759,7 @@ export class Game {
       5.4,
       '🔒 Lv 5 🎃',
     );
-    this.addProducer('pumpkin', LAYOUT.pumpkinCrate, 5200, 6, pumpkinLock);
+    this.addProducer('pumpkin', LAYOUT.pumpkinCrate, 5200, DROP_AREA_CAPACITY, pumpkinLock);
   }
 
   private buildWheatField(): void {
@@ -969,6 +997,8 @@ export class Game {
       money: this.save.money,
       carrying: { ...this.carrying },
       capacity: this.capacity(),
+      dropAreaUnits: this.cashPadUnits,
+      dropAreaCapacity: DROP_AREA_CAPACITY,
       levels: { ...this.save.levels },
       muted: this.save.muted,
       joystickSide: this.save.joystickSide,
@@ -998,7 +1028,10 @@ export class Game {
 
   private refreshEggBubble(): void {
     const full = this.eggStock >= TUNING.eggs.stockCap;
-    this.eggBubble.setText(`🥚 ${this.eggStock}${full ? ' MAX' : ''}`);
+    this.eggBubble.setText(
+      `🥚 ${this.eggStock}/${TUNING.eggs.stockCap}${full ? ' MAX' : ''}`,
+    );
+    if (this.eggCrate) this.refreshCrateStock(this.eggCrate, this.eggStock, TUNING.eggs.stockCap);
   }
 
   private acquireItem(product: ProductId): THREE.Group {
@@ -1020,6 +1053,25 @@ export class Game {
     if (product) this.itemPools[product].push(item);
   }
 
+  private acquireResource(resource: ResourceId): THREE.Group {
+    const item = this.resourcePools[resource].pop() ?? createResourceItem(resource);
+    item.visible = true;
+    item.position.set(0, 0, 0);
+    item.rotation.set(0, 0, 0);
+    item.scale.setScalar(1);
+    return item;
+  }
+
+  private releaseResource(item: THREE.Group): void {
+    const resource = item.userData.resource as ResourceId | undefined;
+    item.removeFromParent();
+    item.visible = false;
+    item.position.set(0, 0, 0);
+    item.rotation.set(0, 0, 0);
+    item.scale.setScalar(1);
+    if (resource) this.resourcePools[resource].push(item);
+  }
+
   private acquireBill(): THREE.Mesh {
     const bill = this.billPool.pop() ?? new THREE.Mesh(this.billGeometry, mat(0x37b24d));
     bill.castShadow = true;
@@ -1039,8 +1091,11 @@ export class Game {
   }
 
   private releasePooledObject(object: THREE.Object3D, poolKey: EffectPoolKey): void {
-    if (poolKey === 'wheat' || poolKey === 'egg') {
+    if (poolKey in PRODUCTS) {
+      // Every product returns to its own pool (apple/milk/pumpkin included).
       this.releaseItem(object as THREE.Group);
+    } else if (poolKey.startsWith('resource:')) {
+      this.releaseResource(object as THREE.Group);
     } else if (poolKey === 'bill') {
       const bill = object as THREE.Mesh;
       bill.removeFromParent();
@@ -1138,6 +1193,15 @@ export class Game {
     this.effects.length = 0;
   }
 
+  /** World Y of the top of the carried stack (drop-animation target). */
+  private stackTopY(): number {
+    const shown = Math.min(this.carryingOrder.length, 30);
+    let height = 0;
+    for (let i = 0; i < shown; i++) height += ITEM_STACK_HEIGHTS[this.carryingOrder[i]];
+    const scale = height > 8.6 ? 8.6 / height : 1;
+    return 1.85 + height * scale;
+  }
+
   private rebuildStack(): void {
     for (const child of [...this.stackGroup.children]) {
       this.releaseItem(child as THREE.Group);
@@ -1146,27 +1210,39 @@ export class Game {
     const count = this.carryingOrder.length;
     if (count === 0) return;
     const shown = Math.min(count, 30);
-    const spacing = Math.min(0.36, 8.6 / shown);
+    let totalHeight = 0;
+    for (let i = 0; i < shown; i++) totalHeight += ITEM_STACK_HEIGHTS[this.carryingOrder[i]];
+    // Compress only when the tower gets very tall; each good keeps its
+    // own height/silhouette and carry order, with a slight alternating
+    // offset so layers of a mixed stack stay readable.
+    const scale = totalHeight > 8.6 ? 8.6 / totalHeight : 1;
+    let y = 0;
     for (let i = 0; i < shown; i++) {
-      const item = this.acquireItem(this.carryingOrder[i]);
-      item.position.set(0, i * spacing, 0);
+      const product = this.carryingOrder[i];
+      const item = this.acquireItem(product);
+      const h = ITEM_STACK_HEIGHTS[product] * scale;
+      item.scale.setScalar(scale);
+      item.position.set(i % 2 === 0 ? -0.05 : 0.05, y + h / 2, (i % 3 - 1) * 0.04);
       item.rotation.y = (i % 4) * 0.35;
       this.stackGroup.add(item);
+      y += h;
     }
     this.stackPop = 1;
   }
 
-  private addToStack(product: ProductId): void {
-    this.carrying[product] += 1;
-    this.carryingOrder.push(product);
+  private addToStack(product: ProductId, count = 1): void {
+    this.carrying[product] += count;
+    for (let i = 0; i < count; i++) this.carryingOrder.push(product);
     this.rebuildStack();
     this.refreshUi();
   }
 
-  private removeFromStack(product: ProductId): void {
-    this.carrying[product] -= 1;
-    const index = this.carryingOrder.lastIndexOf(product);
-    if (index >= 0) this.carryingOrder.splice(index, 1);
+  private removeFromStack(product: ProductId, count = 1): void {
+    this.carrying[product] -= count;
+    for (let n = 0; n < count; n++) {
+      const index = this.carryingOrder.lastIndexOf(product);
+      if (index >= 0) this.carryingOrder.splice(index, 1);
+    }
     this.rebuildStack();
     this.refreshUi();
   }
@@ -1178,6 +1254,35 @@ export class Game {
     this.floatTexts.push({ sprite, t: 0 });
   }
 
+  /** Queue a +N popup; parallel drops aggregate into one readable popup. */
+  private queuePopup(
+    key: string,
+    icon: string,
+    color: string,
+    count: number,
+    pos: THREE.Vector3,
+  ): void {
+    const existing = this.popupQueue.get(key);
+    if (existing) {
+      existing.count += count;
+      existing.pos.copy(pos);
+    } else {
+      this.popupQueue.set(key, { count, icon, color, pos: pos.clone() });
+    }
+  }
+
+  private flushPopups(deltaSec: number): void {
+    this.popupTimer -= deltaSec;
+    if (this.popupQueue.size === 0 || this.popupTimer > 0) return;
+    for (const popup of this.popupQueue.values()) {
+      const pos = popup.pos.clone();
+      pos.y += 0.6;
+      this.floatText(pos, `+${popup.count} ${popup.icon}`, popup.color);
+    }
+    this.popupQueue.clear();
+    this.popupTimer = 0.45;
+  }
+
   private dropItem(
     product: ProductId,
     from: THREE.Vector3,
@@ -1186,11 +1291,14 @@ export class Game {
     arcHeight = 0.85,
     kind: DropEffect['kind'] = 'item',
   ): void {
+    // Trays/baskets/cans tumble gently so their contents read in flight;
+    // bales and pumpkins spin freely.
+    const spin = { wheat: 5.5, egg: 2.2, apple: 3.2, milk: 2.6, pumpkin: 4.2 }[product];
     this.spawnDrop(this.acquireItem(product), from, to, {
       kind,
-      duration: 0.52,
+      duration: 0.46,
       delay,
-      spin: 5.5,
+      spin,
       arcHeight,
       poolKey: product,
     });
@@ -1381,12 +1489,12 @@ export class Game {
         this.addToStack('wheat');
         // Bale pops out of the swath, arcs to the stack, and lands with a
         // bounce/squash. Cap simultaneous visuals when mowing a wide swath.
-        if (dropIndex < 10 && this.effects.length < 30) {
+        if (dropIndex < 16 && this.effects.length < 80) {
           this.dropItem(
             'wheat',
             new THREE.Vector3(tile.x, 0.55, tile.z),
-            new THREE.Vector3(pos.x, 2.05 + Math.min(this.carryingTotal(), 12) * 0.1, pos.z),
-            dropIndex * 0.035,
+            new THREE.Vector3(pos.x, this.stackTopY(), pos.z),
+            dropIndex * 0.03,
             0.8,
           );
         }
@@ -1426,17 +1534,25 @@ export class Game {
     const pos = this.player.group.position;
     const dist = Math.hypot(pos.x - LAYOUT.eggCrate.x, pos.z - LAYOUT.eggCrate.z);
     if (dist > TUNING.eggs.pickupRadius) return;
-    this.eggStock -= 1;
+    // Parallel batch: several trays fly at once with a short stagger, and
+    // the batch grows with stock/space so a deep stockpile drains fast.
+    const space = this.capacity() - this.carryingTotal();
+    const batch = Math.min(this.eggStock, space, Math.max(2, Math.ceil(this.eggStock / 12)), 6);
+    this.eggStock -= batch;
     this.pickupTimerMs = TUNING.eggs.pickupTickMs;
     this.audio.pickup();
-    this.dropItem(
-      'egg',
-      new THREE.Vector3(LAYOUT.eggCrate.x, 1.1, LAYOUT.eggCrate.z),
-      new THREE.Vector3(pos.x, 2.2, pos.z),
-      0,
-      0.95,
-    );
-    this.addToStack('egg');
+    for (let i = 0; i < batch; i++) {
+      this.dropItem(
+        'egg',
+        new THREE.Vector3(LAYOUT.eggCrate.x, 1.1, LAYOUT.eggCrate.z),
+        new THREE.Vector3(pos.x, this.stackTopY(), pos.z),
+        i * 0.04,
+        0.95,
+      );
+    }
+    this.addToStack('egg', batch);
+    this.queuePopup('collect:egg', PRODUCTS.egg.icon, '#ef6c00', batch,
+      new THREE.Vector3(pos.x, this.stackTopY(), pos.z));
     this.refreshEggBubble();
   }
 
@@ -1461,17 +1577,33 @@ export class Game {
         Math.hypot(pos.x - candidate.x, pos.z - candidate.z) <= TUNING.eggs.pickupRadius,
     );
     if (!producer) return;
-    producer.stock -= 1;
+    const space = this.capacity() - this.carryingTotal();
+    const batch = Math.min(
+      producer.stock,
+      space,
+      Math.max(2, Math.ceil(producer.stock / 12)),
+      6,
+    );
+    producer.stock -= batch;
     this.pickupTimerMs = TUNING.eggs.pickupTickMs;
     this.audio.pickup();
-    this.dropItem(
-      producer.product,
-      new THREE.Vector3(producer.x, 1.1, producer.z),
-      new THREE.Vector3(pos.x, 2.2, pos.z),
-      0,
-      0.95,
+    for (let i = 0; i < batch; i++) {
+      this.dropItem(
+        producer.product,
+        new THREE.Vector3(producer.x, 1.1, producer.z),
+        new THREE.Vector3(pos.x, this.stackTopY(), pos.z),
+        i * 0.04,
+        0.95,
+      );
+    }
+    this.addToStack(producer.product, batch);
+    this.queuePopup(
+      `collect:${producer.product}`,
+      PRODUCTS[producer.product].icon,
+      '#ef6c00',
+      batch,
+      new THREE.Vector3(pos.x, this.stackTopY(), pos.z),
     );
-    this.addToStack(producer.product);
     this.refreshProducerBubble(producer);
   }
 
@@ -1483,13 +1615,26 @@ export class Game {
   private updateSelling(deltaMs: number): void {
     this.sellTimerMs -= deltaMs;
     if (this.sellTimerMs > 0 || !this.playerInSellZone()) return;
+    // Drop area holds up to DROP_AREA_CAPACITY units; full only at 100.
+    if (this.cashPadUnits >= DROP_AREA_CAPACITY) return;
     const customer = this.frontCustomer();
     if (!customer || customer.state !== 'waiting' || customer.remaining <= 0) return;
     if (this.carrying[customer.product] <= 0) return;
 
     const def = PRODUCTS[customer.product];
-    this.pendingCash += priceFor(def, this.save.levels);
-    customer.remaining -= 1;
+    // Parallel batch drain: multiple goods arc into the truck at once with
+    // a short stagger; batch grows with stack size so full stacks empty
+    // quickly. The player can keep moving/collecting while drops fly.
+    const batch = Math.min(
+      customer.remaining,
+      this.carrying[customer.product],
+      DROP_AREA_CAPACITY - this.cashPadUnits,
+      Math.max(2, Math.ceil(this.carrying[customer.product] / 5)),
+      8,
+    );
+    this.pendingCash += priceFor(def, this.save.levels) * batch;
+    this.cashPadUnits += batch;
+    customer.remaining -= batch;
     customer.patienceMs = Math.min(
       TUNING.customers.patienceMs,
       customer.patienceMs + TUNING.customers.patienceMs * 0.2,
@@ -1498,10 +1643,14 @@ export class Game {
     this.audio.sell();
 
     const pos = this.player.group.position;
-    const from = new THREE.Vector3(pos.x, 2.1 + this.carryingTotal() * 0.18, pos.z);
-    this.dropItem(customer.product, from, this.truckBed.clone(), 0, 1.35, 'sell');
-    this.removeFromStack(customer.product);
-    this.addXp(TUNING.xp.perItemSold);
+    const topY = this.stackTopY();
+    for (let i = 0; i < batch; i++) {
+      const from = new THREE.Vector3(pos.x, topY - i * 0.22, pos.z);
+      this.dropItem(customer.product, from, this.truckBed.clone(), i * 0.04, 1.35, 'sell');
+    }
+    this.removeFromStack(customer.product, batch);
+    this.queuePopup(`sell:${customer.product}`, def.icon, '#2b8a3e', batch, this.truckBed.clone());
+    this.addXp(TUNING.xp.perItemSold * batch);
     customer.bubble.setText(
       customer.remaining > 0 ? `${def.icon} ×${customer.remaining}` : '😍',
       customer.patienceMs / TUNING.customers.patienceMs,
@@ -1513,6 +1662,8 @@ export class Game {
       this.sendCustomerAway(customer, true);
       this.refreshUi();
       this.persist();
+    } else {
+      this.refreshUi();
     }
   }
 
@@ -1520,12 +1671,18 @@ export class Game {
     this.cashPileValue += value;
     this.deployCashBundles(value);
     const pos = new THREE.Vector3(LAYOUT.cashPad.x, 1.9, LAYOUT.cashPad.z);
-    this.floatText(pos, `💰 $${this.cashPileValue}`, '#2b8a3e');
+    this.floatText(
+      pos,
+      `💰 $${this.cashPileValue} · ${this.cashPadUnits}/${DROP_AREA_CAPACITY}`,
+      '#2b8a3e',
+    );
   }
 
   /** Completed orders deploy cash stacks onto the pad, staggered drop-ins. */
   private deployCashBundles(addedValue: number): void {
-    const room = Math.max(0, 12 - this.activeCashBundles.length);
+    // Visual bundles are pooled/capped for performance; the drop area
+    // itself holds up to DROP_AREA_CAPACITY units (cashPadUnits).
+    const room = Math.max(0, 36 - this.activeCashBundles.length);
     const deployCount = Math.min(room, Math.max(1, Math.min(4, Math.ceil(addedValue / 14))));
     if (deployCount <= 0) {
       this.burst(new THREE.Vector3(LAYOUT.cashPad.x, 0.8, LAYOUT.cashPad.z), 0xffd43b, 8, 0.7);
@@ -1586,6 +1743,8 @@ export class Game {
 
     const value = this.cashPileValue;
     this.cashPileValue = 0;
+    this.cashPadUnits = 0;
+    this.refreshUi();
     this.audio.served();
     this.floatText(new THREE.Vector3(pos.x, 3.2, pos.z), `+$${value}`);
     this.burst(new THREE.Vector3(LAYOUT.cashPad.x, 0.7, LAYOUT.cashPad.z), 0x51cf66, 14, 0.9);
@@ -1715,6 +1874,8 @@ export class Game {
     this.customers = [];
     this.pendingCash = 0;
     this.cashPileValue = 0;
+    this.cashPadUnits = 0;
+    this.popupQueue.clear();
     this.clearEffects();
     for (const bundle of this.activeCashBundles) this.releasePooledObject(bundle, 'bundle');
     this.activeCashBundles.length = 0;
@@ -1723,7 +1884,9 @@ export class Game {
     for (const producer of this.producers) {
       producer.stock = 0;
       producer.timerMs = 0;
+      this.refreshProducerBubble(producer);
     }
+    this.refreshEggBubble();
     // Level/XP reset with the run; fence, plots, and coop re-lock.
     this.applyLevelUnlocks(false);
     for (const tile of this.tiles) {
@@ -1755,6 +1918,8 @@ export class Game {
         .map((c) => c.product),
       cashOnPad: this.cashPileValue,
       pendingCash: this.pendingCash,
+      dropAreaUnits: this.cashPadUnits,
+      dropAreaCapacity: DROP_AREA_CAPACITY,
       money: this.save.money,
       levels: this.save.levels,
       customersWalkingIn: this.customers.some((c) => c.state !== 'waiting'),
@@ -1798,7 +1963,9 @@ export class Game {
     const total = this.carryingTotal();
     const front = this.frontCustomer();
     let hint: string;
-    if (this.cashPileValue > 0) {
+    if (this.cashPadUnits >= DROP_AREA_CAPACITY) {
+      hint = `📦 DROP AREA FULL (${DROP_AREA_CAPACITY}/${DROP_AREA_CAPACITY}) — collect the cash pile!`;
+    } else if (this.cashPileValue > 0) {
       hint =
         total >= this.capacity()
           ? `🎒 BACKPACK FULL — collect the $${this.cashPileValue} cash pile!`
@@ -1896,6 +2063,7 @@ export class Game {
   /* ----------------------------- Effects / camera ----------------------------- */
 
   private updateEffects(deltaSec: number): void {
+    this.flushPopups(deltaSec);
     const landStart = 0.72;
     for (let i = this.effects.length - 1; i >= 0; i--) {
       const effect = this.effects[i];
@@ -2254,17 +2422,24 @@ export class Game {
   }
 
   private dropResource(resource: ResourceId, qty: number, from: THREE.Vector3): void {
+    this.queuePopup(
+      `resource:${resource}`,
+      RESOURCES[resource].icon,
+      '#6d421c',
+      qty,
+      from.clone(),
+    );
     for (let i = 0; i < qty; i++) {
-      const item = createResourceItem(resource);
+      const item = this.acquireResource(resource);
       const target = this.player.group.position.clone();
       target.y = 1.5;
       this.spawnDrop(item, from.clone(), target, {
-        duration: 0.55,
-        delay: i * 0.09,
+        duration: 0.46,
+        delay: i * 0.05,
         spin: 6,
         arcHeight: 1.1,
+        poolKey: `resource:${resource}`,
         onArrive: () => {
-          item.removeFromParent();
           this.save.resources[resource] += 1;
           this.audio.pickup();
           this.persist();

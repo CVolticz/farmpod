@@ -26,6 +26,9 @@ export interface UiState {
   money: number;
   carrying: Record<ProductId, number>;
   capacity: number;
+  /** Units held in the sell drop area / cash pad, and its capacity. */
+  dropAreaUnits: number;
+  dropAreaCapacity: number;
   levels: Record<UpgradeId, number>;
   muted: boolean;
   joystickSide: JoystickSide;
@@ -446,11 +449,16 @@ export class GameUi {
     }
     const backpackFull = total >= state.capacity;
     this.carryEl.classList.toggle('full', backpackFull);
-    this.carryEl.textContent = backpackFull
-      ? `🎒 FULL ${parts.join(' ')} · ${total}/${state.capacity}`
-      : parts.length
-        ? `${parts.join(' ')} · ${total}/${state.capacity}`
-        : `🎒 0/${state.capacity}`;
+    const dropArea =
+      state.dropAreaUnits > 0
+        ? ` · 📦 ${state.dropAreaUnits}/${state.dropAreaCapacity}`
+        : '';
+    this.carryEl.textContent =
+      (backpackFull
+        ? `🎒 FULL ${parts.join(' ')} · ${total}/${state.capacity}`
+        : parts.length
+          ? `${parts.join(' ')} · ${total}/${state.capacity}`
+          : `🎒 0/${state.capacity}`) + dropArea;
 
     const anyAffordable = UPGRADES.some((def) => {
       const level = state.levels[def.id];
