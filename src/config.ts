@@ -285,3 +285,157 @@ export function priceFor(product: ProductDef, levels: Record<UpgradeId, number>)
 export function upgradeCost(def: UpgradeDef, currentLevel: number): number {
   return Math.round(def.baseCost * Math.pow(def.costGrowth, currentLevel));
 }
+
+/* ---------------- Forest lots, resources, weapons, creatures ---------------- */
+
+export type ResourceId = 'wood' | 'stone' | 'iron';
+
+export const RESOURCES: Record<ResourceId, { id: ResourceId; name: string; icon: string }> = {
+  wood: { id: 'wood', name: 'Wood', icon: '🪵' },
+  stone: { id: 'stone', name: 'Stone', icon: '🪨' },
+  iron: { id: 'iron', name: 'Iron ore', icon: '⛏️' },
+};
+
+export type WeaponId = 'woodenAxe' | 'stoneAxe' | 'ironSword' | 'steelSword';
+
+export interface WeaponDef {
+  id: WeaponId;
+  name: string;
+  icon: string;
+  /** Damage per swing against creatures. */
+  damage: number;
+  /** Damage per swing against trees/rocks/branches (chop/mine speed). */
+  chopPower: number;
+  cooldownMs: number;
+  recipe: Partial<Record<ResourceId, number>>;
+}
+
+export const WEAPONS: WeaponDef[] = [
+  { id: 'woodenAxe', name: 'Wooden Axe', icon: '🪓', damage: 6, chopPower: 8, cooldownMs: 620, recipe: {} },
+  { id: 'stoneAxe', name: 'Stone Axe', icon: '🪓', damage: 11, chopPower: 15, cooldownMs: 560, recipe: { wood: 6, stone: 4 } },
+  { id: 'ironSword', name: 'Iron Sword', icon: '🗡️', damage: 20, chopPower: 22, cooldownMs: 500, recipe: { wood: 4, iron: 5 } },
+  { id: 'steelSword', name: 'Steel Sword', icon: '⚔️', damage: 34, chopPower: 34, cooldownMs: 440, recipe: { wood: 6, stone: 4, iron: 10 } },
+];
+
+export type CreatureType = 'boar' | 'wolf';
+
+export interface CreatureDef {
+  type: CreatureType;
+  name: string;
+  icon: string;
+  hp: number;
+  damage: number;
+  speed: number;
+  aggroRadius: number;
+  /** Resource dropped on defeat. */
+  drop: ResourceId;
+  dropQty: number;
+  xp: number;
+}
+
+export const CREATURES: Record<CreatureType, CreatureDef> = {
+  boar: { type: 'boar', name: 'Wild Boar', icon: '🐗', hp: 30, damage: 8, speed: 2.4, aggroRadius: 5.5, drop: 'wood', dropQty: 2, xp: 10 },
+  wolf: { type: 'wolf', name: 'Wolf', icon: '🐺', hp: 55, damage: 14, speed: 3.4, aggroRadius: 7, drop: 'iron', dropQty: 2, xp: 22 },
+};
+
+export interface ForestLotDef {
+  id: string;
+  name: string;
+  /** Cash price to open the gate. */
+  price: number;
+  /** Axis-aligned lot rectangle (contents inside are angled/organic). */
+  center: { x: number; z: number };
+  width: number;
+  depth: number;
+  /** Gate point on the side facing the farm; stand here to buy/open. */
+  gate: { x: number; z: number };
+  trees: number;
+  rocks: number;
+  /** Of the rocks, how many are iron-bearing. */
+  ironRocks: number;
+  branches: number;
+  creatures: { type: CreatureType; count: number }[];
+  /** Obstacle HP multiplier — later lots are tougher. */
+  toughness: number;
+  rewardMoney: number;
+  rewardXp: number;
+}
+
+/**
+ * Forest lots around the farm. Nearer lots are cheaper with fewer
+ * obstacles; farther lots cost more, hit harder, and pay better.
+ * Add a row (plus nothing else — Game.ts builds from this table).
+ */
+export const FOREST_LOTS: ForestLotDef[] = [
+  {
+    id: 'east-woods',
+    name: 'East Woods',
+    price: 150,
+    center: { x: 17.5, z: -5 },
+    width: 10,
+    depth: 13,
+    gate: { x: 12.3, z: -5 },
+    trees: 5, rocks: 2, ironRocks: 0, branches: 3,
+    creatures: [{ type: 'boar', count: 1 }],
+    toughness: 1,
+    rewardMoney: 120, rewardXp: 40,
+  },
+  {
+    id: 'north-pines',
+    name: 'North Pines',
+    price: 600,
+    center: { x: 9, z: -23.5 },
+    width: 14,
+    depth: 11,
+    gate: { x: 9, z: -17.8 },
+    trees: 8, rocks: 4, ironRocks: 2, branches: 4,
+    creatures: [{ type: 'boar', count: 2 }, { type: 'wolf', count: 1 }],
+    toughness: 1.5,
+    rewardMoney: 350, rewardXp: 90,
+  },
+  {
+    id: 'wolf-hollow',
+    name: 'Wolf Hollow',
+    price: 1500,
+    center: { x: -12, z: -24 },
+    width: 15,
+    depth: 12,
+    gate: { x: -12, z: -17.8 },
+    trees: 10, rocks: 6, ironRocks: 4, branches: 5,
+    creatures: [{ type: 'wolf', count: 3 }, { type: 'boar', count: 2 }],
+    toughness: 2.2,
+    rewardMoney: 800, rewardXp: 180,
+  },
+];
+
+export const COMBAT = {
+  playerMaxHp: 100,
+  attackRange: 2.3,
+  creatureAttackRange: 1.35,
+  creatureAttackCooldownMs: 1000,
+  hurtIFramesMs: 800,
+  regenPerSec: 2.5,
+  regenDelayMs: 5000,
+  gateHoldMs: 800,
+} as const;
+
+/* ---------------- Beginner tutorial quest chain ---------------- */
+
+export interface TutorialStep {
+  id: string;
+  text: string;
+  /** World-space beacon target key resolved in Game.ts. */
+  target: 'player' | 'wheat' | 'truck' | 'cashPad' | 'stall' | 'coop' | 'forestGate' | 'forge';
+}
+
+export const TUTORIAL_STEPS: TutorialStep[] = [
+  { id: 'move', text: '👆 Drag the joystick to move around', target: 'player' },
+  { id: 'harvest', text: '🌾 Run through the wheat to harvest bales', target: 'wheat' },
+  { id: 'fill', text: '🎒 Fill your stack — carry at least 5 goods', target: 'wheat' },
+  { id: 'sell', text: '🚚 Stand by the truck to sell to customers', target: 'truck' },
+  { id: 'cash', text: '💰 Walk over the cash pile to collect your money', target: 'cashPad' },
+  { id: 'upgrade', text: '⬆️ Open Upgrades and buy your first upgrade', target: 'stall' },
+  { id: 'level2', text: '⭐ Keep selling to reach Lv 2 and unlock eggs', target: 'coop' },
+  { id: 'forest', text: '🌲 Open the East Woods gate and chop some wood', target: 'forestGate' },
+  { id: 'craft', text: '⚒️ Craft a better weapon at the forge', target: 'forge' },
+];

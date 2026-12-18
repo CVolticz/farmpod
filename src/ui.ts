@@ -1,11 +1,24 @@
-import { PRODUCTS, UPGRADES, upgradeCost, type ProductId, type UpgradeId } from './config';
-import type { JoystickSide } from './save';
+import {
+  PRODUCTS,
+  RESOURCES,
+  UPGRADES,
+  WEAPONS,
+  upgradeCost,
+  type ProductId,
+  type ResourceId,
+  type UpgradeId,
+  type WeaponId,
+} from './config';
+import type { JoystickSide, QualitySetting } from './save';
 
 export interface UiCallbacks {
   onBuy: (id: UpgradeId) => void;
+  onCraft: (id: WeaponId) => void;
   onRestart: () => void;
   onToggleMute: () => void;
   onJoystickSideChange: (side: JoystickSide) => void;
+  onQualityChange: (quality: QualitySetting) => void;
+  onSkipTutorial: () => void;
   onPanelToggle: (open: boolean) => void;
 }
 
@@ -21,6 +34,16 @@ export interface UiState {
   xpCurrentLevel: number;
   xpNextLevel: number | null;
   customersServed: number;
+  resources: Record<ResourceId, number>;
+  weapon: WeaponId;
+  ownedWeapons: WeaponId[];
+  playerHp: number;
+  playerMaxHp: number;
+  lotLabel: string | null;
+  quality: QualitySetting;
+  questText: string | null;
+  questStep: number;
+  questTotal: number;
 }
 
 /**
@@ -53,6 +76,18 @@ export class GameUi {
   private levelBannerTitle: HTMLElement;
   private levelBannerSub: HTMLElement;
   private bannerTimer: number | undefined;
+  private forgeBtn: HTMLButtonElement;
+  private craftPanel: HTMLElement;
+  private craftRowsEl: HTMLElement;
+  private resourceEl: HTMLElement;
+  private heartsEl: HTMLElement;
+  private lotEl: HTMLElement;
+  private questEl: HTMLElement;
+  private questTextEl: HTMLElement;
+  private questDotsEl: HTMLElement;
+  private qualityBtns: Record<QualitySetting, HTMLButtonElement>;
+  private lastStateKey = '';
+  craftOpen = false;
   private panelMoney: HTMLElement;
   private rowsEl: HTMLElement;
   private statsEl: HTMLElement;
@@ -69,6 +104,7 @@ export class GameUi {
         <div class="pill" id="carry-pill">🎒 0/6</div>
         <div class="pill" id="money-pill"><span class="money-icon">$</span><span id="money">0</span></div>
         <button class="icon-btn" id="mute-btn" aria-label="Toggle sound">🔊</button>
+        <button class="icon-btn" id="forge-btn" aria-label="Forge">⚒️</button>
         <button class="icon-btn" id="settings-btn" aria-label="Settings">⚙️</button>
         <button class="upgrade-btn" id="upgrade-btn">⬆ Upgrades<span class="badge">!</span></button>
       </div>
@@ -76,6 +112,18 @@ export class GameUi {
         <span class="level-badge" id="level-badge">Lv 1</span>
         <span class="xp-bar"><span class="xp-fill" id="xp-fill"></span></span>
         <span class="xp-text" id="xp-text">0 XP</span>
+      </div>
+      <div class="resource-wrap">
+        <span class="pill resource-pill" id="resources">🪵 0 · 🪨 0 · ⛏️ 0</span>
+        <span class="pill hearts-pill" id="hearts">❤️❤️❤️❤️❤️</span>
+      </div>
+      <div class="pill lot-pill" id="lot-pill" hidden></div>
+      <div class="quest" id="quest" hidden>
+        <div class="quest-main">
+          <span class="quest-text" id="quest-text"></span>
+          <span class="quest-dots" id="quest-dots"></span>
+        </div>
+        <button class="quest-skip" id="quest-skip">Skip</button>
       </div>
       <div class="hint" id="hint">Drag on the right side to move</div>
       <div class="level-banner" id="level-banner" hidden>
@@ -96,6 +144,14 @@ export class GameUi {
           <button class="reset-btn" id="reset-btn">Reset progress</button>
         </div>
       </div>
+      <div class="panel" id="craft-panel" role="dialog" aria-label="Forge">
+        <div class="panel-head">
+          <h2>⚒️ Forge</h2>
+          <button class="close-btn" id="craft-close-btn" aria-label="Close forge">✕</button>
+        </div>
+        <p class="panel-sub">Craft weapons from forest resources. Better weapons chop, mine and fight faster. Stand near trees, rocks or creatures — you swing automatically.</p>
+        <div id="craft-rows"></div>
+      </div>
       <div class="panel settings-panel" id="settings-panel" role="dialog" aria-label="Settings">
         <div class="panel-head">
           <h2>⚙️ Settings</h2>
@@ -109,6 +165,17 @@ export class GameUi {
           <div class="segmented" role="group" aria-label="Joystick side">
             <button class="segment-btn" id="joystick-left-btn" aria-pressed="false">Left</button>
             <button class="segment-btn" id="joystick-right-btn" aria-pressed="true">Right</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-name">Graphics quality</span>
+            <div class="setting-desc">Auto lowers resolution/shadows if the frame rate drops. Low is smoothest on older phones.</div>
+          </div>
+          <div class="segmented" role="group" aria-label="Graphics quality">
+            <button class="segment-btn" id="quality-auto-btn">Auto</button>
+            <button class="segment-btn" id="quality-high-btn">High</button>
+            <button class="segment-btn" id="quality-low-btn">Low</button>
           </div>
         </div>
         <div class="setting-row restart-row">
@@ -147,6 +214,20 @@ export class GameUi {
     this.hintEl = get('hint');
     this.muteBtn = get<HTMLButtonElement>('mute-btn');
     this.settingsBtn = get<HTMLButtonElement>('settings-btn');
+    this.forgeBtn = get<HTMLButtonElement>('forge-btn');
+    this.craftPanel = get('craft-panel');
+    this.craftRowsEl = get('craft-rows');
+    this.resourceEl = get('resources');
+    this.heartsEl = get('hearts');
+    this.lotEl = get('lot-pill');
+    this.questEl = get('quest');
+    this.questTextEl = get('quest-text');
+    this.questDotsEl = get('quest-dots');
+    this.qualityBtns = {
+      auto: get<HTMLButtonElement>('quality-auto-btn'),
+      high: get<HTMLButtonElement>('quality-high-btn'),
+      low: get<HTMLButtonElement>('quality-low-btn'),
+    };
     this.upgradeBtn = get<HTMLButtonElement>('upgrade-btn');
     this.scrim = get('scrim');
     this.panel = get('panel');
@@ -170,11 +251,17 @@ export class GameUi {
 
     this.muteBtn.addEventListener('click', () => this.callbacks.onToggleMute());
     this.settingsBtn.addEventListener('click', () => this.setSettings(true));
+    this.forgeBtn.addEventListener('click', () => this.setCraft(true));
+    get<HTMLButtonElement>('craft-close-btn').addEventListener('click', () => this.setCraft(false));
     this.upgradeBtn.addEventListener('click', () => this.setPanel(true));
     get<HTMLButtonElement>('close-btn').addEventListener('click', () => this.setPanel(false));
     get<HTMLButtonElement>('settings-close-btn').addEventListener('click', () => this.setSettings(false));
     this.joystickLeftBtn.addEventListener('click', () => this.callbacks.onJoystickSideChange('left'));
     this.joystickRightBtn.addEventListener('click', () => this.callbacks.onJoystickSideChange('right'));
+    (Object.keys(this.qualityBtns) as QualitySetting[]).forEach((quality) => {
+      this.qualityBtns[quality].addEventListener('click', () => this.callbacks.onQualityChange(quality));
+    });
+    get<HTMLButtonElement>('quest-skip').addEventListener('click', () => this.callbacks.onSkipTutorial());
     get<HTMLButtonElement>('restart-btn').addEventListener('click', () => {
       this.restartConfirm.hidden = false;
     });
@@ -215,7 +302,10 @@ export class GameUi {
   }
 
   setPanel(open: boolean): void {
-    if (open) this.settingsOpen = false;
+    if (open) {
+      this.settingsOpen = false;
+      this.craftOpen = false;
+    }
     if (this.panelOpen === open && !open) {
       this.syncPanels();
       return;
@@ -229,9 +319,20 @@ export class GameUi {
     if (!open) this.restartConfirm.hidden = true;
     if (open) {
       this.panelOpen = false;
+      this.craftOpen = false;
       this.disarmReset();
     }
     this.settingsOpen = open;
+    this.syncPanels();
+  }
+
+  setCraft(open: boolean): void {
+    if (open) {
+      this.panelOpen = false;
+      this.settingsOpen = false;
+      this.disarmReset();
+    }
+    this.craftOpen = open;
     this.syncPanels();
   }
 
@@ -239,6 +340,7 @@ export class GameUi {
     this.restartConfirm.hidden = true;
     this.panelOpen = false;
     this.settingsOpen = false;
+    this.craftOpen = false;
     this.disarmReset();
     this.syncPanels();
   }
@@ -246,8 +348,10 @@ export class GameUi {
   private syncPanels(): void {
     this.panel.classList.toggle('open', this.panelOpen);
     this.settingsPanel.classList.toggle('open', this.settingsOpen);
-    this.scrim.classList.toggle('open', this.panelOpen || this.settingsOpen);
-    this.callbacks.onPanelToggle(this.panelOpen || this.settingsOpen);
+    this.craftPanel.classList.toggle('open', this.craftOpen);
+    const anyOpen = this.panelOpen || this.settingsOpen || this.craftOpen;
+    this.scrim.classList.toggle('open', anyOpen);
+    this.callbacks.onPanelToggle(anyOpen);
   }
 
   showGameOver(reason: string, totalEarned: number, customersServed: number): void {
@@ -263,8 +367,12 @@ export class GameUi {
   }
 
   showLevelBanner(level: number, title: string, unlockLabel: string): void {
-    this.levelBannerTitle.textContent = `⭐ Level ${level} — ${title}!`;
-    this.levelBannerSub.textContent = `Unlocked: ${unlockLabel} · farm expanded`;
+    this.showBanner(`⭐ Level ${level} — ${title}!`, `Unlocked: ${unlockLabel} · farm expanded`);
+  }
+
+  showBanner(title: string, sub: string): void {
+    this.levelBannerTitle.textContent = title;
+    this.levelBannerSub.textContent = sub;
     this.levelBanner.hidden = false;
     this.levelBanner.classList.remove('show');
     void this.levelBanner.offsetWidth;
@@ -293,6 +401,23 @@ export class GameUi {
   }
 
   update(state: UiState): void {
+    // Skip DOM rebuilds when nothing visible changed (called on timers).
+    const stateKey = JSON.stringify(state);
+    if (stateKey === this.lastStateKey) return;
+    this.lastStateKey = stateKey;
+    if (state.questText) {
+      this.questEl.hidden = false;
+      this.questTextEl.textContent = state.questText;
+      this.questDotsEl.textContent =
+        '●'.repeat(state.questStep) + '○'.repeat(Math.max(0, state.questTotal - state.questStep));
+    } else {
+      this.questEl.hidden = true;
+    }
+    (Object.keys(this.qualityBtns) as QualitySetting[]).forEach((quality) => {
+      const selected = state.quality === quality;
+      this.qualityBtns[quality].classList.toggle('selected', selected);
+      this.qualityBtns[quality].setAttribute('aria-pressed', String(selected));
+    });
     this.levelBadge.textContent = `Lv ${state.level}`;
     if (state.xpNextLevel === null) {
       this.xpFill.style.width = '100%';
@@ -332,8 +457,48 @@ export class GameUi {
       if (def.id === 'coop' && state.level < 2) return false;
       return level < def.maxLevel && state.money >= upgradeCost(def, level);
     });
-    this.upgradeBtn.classList.toggle('has-badge', anyAffordable && !this.panelOpen && !this.settingsOpen);
+    this.upgradeBtn.classList.toggle('has-badge', anyAffordable && !this.panelOpen && !this.settingsOpen && !this.craftOpen);
     this.statsEl.textContent = `Customers served: ${state.customersServed}`;
+
+    this.resourceEl.textContent =
+      `🪵 ${state.resources.wood} · 🪨 ${state.resources.stone} · ⛏️ ${state.resources.iron}`;
+    const hearts = Math.max(0, Math.ceil((state.playerHp / state.playerMaxHp) * 5));
+    this.heartsEl.textContent = '❤️'.repeat(hearts) + '🖤'.repeat(5 - hearts);
+    if (state.lotLabel) {
+      this.lotEl.hidden = false;
+      this.lotEl.textContent = state.lotLabel;
+    } else {
+      this.lotEl.hidden = true;
+    }
+
+    this.craftRowsEl.innerHTML = '';
+    for (const def of WEAPONS) {
+      const owned = state.ownedWeapons.includes(def.id);
+      const equipped = state.weapon === def.id;
+      const recipeText = Object.entries(def.recipe)
+        .map(([res, qty]) => `${RESOURCES[res as ResourceId].icon}×${qty}`)
+        .join(' ');
+      const canCraft = Object.entries(def.recipe).every(
+        ([res, qty]) => state.resources[res as ResourceId] >= (qty ?? 0),
+      );
+      const row = document.createElement('div');
+      row.className = 'upgrade-row';
+      row.innerHTML = `
+        <div class="upgrade-icon">${def.icon}</div>
+        <div class="upgrade-info">
+          <span class="upgrade-name">${def.name}</span>
+          <span class="upgrade-level">${equipped ? 'EQUIPPED' : owned ? 'OWNED' : recipeText}</span>
+          <div class="upgrade-desc">Damage ${def.damage} · chop/mine ${def.chopPower} · swing ${(def.cooldownMs / 1000).toFixed(2)}s</div>
+        </div>
+      `;
+      const btn = document.createElement('button');
+      btn.className = 'buy-btn' + (equipped ? ' maxed' : '');
+      btn.textContent = equipped ? '✓ Equipped' : owned ? 'Equip' : 'Craft';
+      btn.disabled = equipped || (!owned && !canCraft);
+      btn.addEventListener('click', () => this.callbacks.onCraft(def.id));
+      row.appendChild(btn);
+      this.craftRowsEl.appendChild(row);
+    }
 
     this.rowsEl.innerHTML = '';
     for (const def of UPGRADES) {

@@ -40,6 +40,21 @@ external art or audio assets. Progress saves to `localStorage`.
 - **⚙️ Settings** also has a **Restart** button (with confirmation). Restarting
   resets money, backpack, upgrades, level/XP and progress, but keeps your
   joystick side and mute settings.
+- New players get a **step-by-step quest guide** (banner + bouncing arrow on
+  the target, Skip button) covering moving, harvesting, selling, upgrades,
+  leveling, forest lots and crafting.
+- **🌲 Forest lots** sit behind fenced gates around the farm (East Woods
+  $150, North Pines $600, Wolf Hollow $1,500). Stand on the gold pad at a
+  gate to buy it open, then clear it: chop trees, mine rocks (some hold
+  iron), clear branches, and fight boars/wolves — you swing automatically
+  when close. Watch your ❤️ hearts; getting knocked out drops your stack
+  and you wake up at the barn. Fully clearing a lot converts it into open
+  farm expansion and pays a cash + XP reward.
+- Resources (🪵 wood, 🪨 stone, ⛏️ iron) craft weapons at the **⚒️ Forge**
+  near the barn: Wooden Axe → Stone Axe → Iron Sword → Steel Sword, each
+  chopping/mining/fighting faster.
+- Laggy on an older phone? **⚙️ Settings → Graphics quality**: Auto
+  (default) steps resolution/shadows down if FPS drops; Low is smoothest.
 
 ## Run it
 

@@ -729,3 +729,108 @@ body {
     width: 68px;
   }
 }
+
+/* ---------- Resources / hearts / lot progress ---------- */
+
+.resource-wrap {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 104px);
+  left: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.resource-pill,
+.hearts-pill {
+  font-size: 13px;
+  padding: 5px 10px;
+}
+
+.lot-pill {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 104px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(46, 74, 30, 0.85);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.lot-pill[hidden] {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .resource-wrap {
+    top: calc(env(safe-area-inset-top, 0px) + 322px);
+  }
+  .lot-pill {
+    top: calc(env(safe-area-inset-top, 0px) + 322px);
+    font-size: 12px;
+  }
+}
+
+/* ---------- Tutorial quest banner ---------- */
+
+.quest {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 196px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(92vw, 400px);
+  background: linear-gradient(180deg, #fff8e7, #ffeec2);
+  border: 2px solid #f59f00;
+  border-radius: 18px;
+  padding: 9px 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  pointer-events: auto;
+}
+
+.quest[hidden] {
+  display: none;
+}
+
+.quest-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.quest-text {
+  display: block;
+  color: #5d4037;
+  font-weight: 900;
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.quest-dots {
+  display: block;
+  color: #f59f00;
+  font-size: 10px;
+  letter-spacing: 2px;
+  margin-top: 3px;
+}
+
+.quest-skip {
+  flex: none;
+  border: 2px solid #e0cfa8;
+  background: transparent;
+  color: #8d6e63;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-family: inherit;
+  font-weight: 900;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+@media (max-width: 560px) {
+  .quest {
+    top: calc(env(safe-area-inset-top, 0px) + 238px);
+  }
+}

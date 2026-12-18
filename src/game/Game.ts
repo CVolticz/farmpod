@@ -1,21 +1,38 @@
 import * as THREE from 'three';
 import {
+  COMBAT,
+  CREATURES,
+  FOREST_LOTS,
   LEVELS,
   PRODUCTS,
   TUNING,
   levelDefFor,
   levelForXp,
   UPGRADES,
+  TUTORIAL_STEPS,
+  WEAPONS,
   capacityFor,
   harvestRadiusFor,
   priceFor,
   regrowSecFor,
   speedFor,
   upgradeCost,
+  type CreatureType,
+  type ForestLotDef,
   type ProductId,
+  type ResourceId,
   type UpgradeId,
+  type WeaponId,
 } from '../config';
-import { clearSave, defaultSave, loadSave, storeSave, type JoystickSide, type SaveState } from '../save';
+import {
+  clearSave,
+  defaultSave,
+  loadSave,
+  storeSave,
+  type JoystickSide,
+  type QualitySetting,
+  type SaveState,
+} from '../save';
 import { BlipAudio } from '../audio';
 import { isBackpackDeadlocked } from '../deadlock';
 import { GameUi } from '../ui';
@@ -23,18 +40,25 @@ import {
   CUSTOMER_PALETTES,
   animatePerson,
   createBarn,
+  createBranchPile,
   createCashBundle,
   createChicken,
+  createCreature,
   createCow,
   createCoop,
   createCrate,
   createFence,
+  createForge,
+  createGate,
   createItem,
   createPerson,
   createPine,
+  createResourceItem,
+  createRock,
   createStall,
   createTree,
   createTruck,
+  createWeapon,
   faceDirection,
   mat,
   type Person,
@@ -53,6 +77,7 @@ const LAYOUT = {
   sellZone: { x: 3.1, z: 8.5, radius: 2.0 },
   cashPad: { x: 0.7, z: 11.8 },
   stall: { x: 8.1, z: 13.2 },
+  forge: { x: 3.4, z: -9.4 },
   orchard: { x: -13.6, z: 2.0 },
   appleCrate: { x: -11.7, z: 2.0 },
   pasture: { x: -13.6, z: 11.0 },
@@ -92,6 +117,7 @@ const COLLIDERS: Rect[] = [
   { minX: -12.1, maxX: -11.3, minZ: 1.6, maxZ: 2.4 }, // apple crate
   { minX: -12.1, maxX: -11.3, minZ: 10.6, maxZ: 11.4 }, // milk crate
   { minX: -1.2, maxX: -0.4, minZ: 19.2, maxZ: 20.0 }, // pumpkin crate
+  { minX: 2.5, maxX: 4.4, minZ: -10.2, maxZ: -8.6 }, // forge
 ];
 
 interface WheatTile {
@@ -152,6 +178,49 @@ interface Producer {
   lockGroup: THREE.Group;
 }
 
+type ObstacleKind = 'tree' | 'rock' | 'branch';
+
+interface ForestObstacle {
+  id: string;
+  kind: ObstacleKind;
+  iron: boolean;
+  group: THREE.Group;
+  x: number;
+  z: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  shakeT: number;
+  fallT: number;
+  bubble: Bubble;
+}
+
+interface ForestCreature {
+  id: string;
+  type: CreatureType;
+  group: THREE.Group;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  wanderTarget: { x: number; z: number };
+  wanderTimerMs: number;
+  attackCooldownMs: number;
+  phase: number;
+  bubble: Bubble;
+}
+
+interface ForestLot {
+  def: ForestLotDef;
+  group: THREE.Group;
+  fenceGroup: THREE.Group;
+  gateDoor: THREE.Object3D | null;
+  sign: Bubble;
+  ground: THREE.Mesh;
+  obstacles: ForestObstacle[];
+  creatures: ForestCreature[];
+  total: number;
+}
+
 interface BurstDot {
   mesh: THREE.Mesh;
   velocity: THREE.Vector3;
@@ -206,6 +275,25 @@ export class Game {
   private cashPileValue = 0;
   private cashPileGroup = new THREE.Group();
   private truckBed = new THREE.Vector3();
+
+  private lots: ForestLot[] = [];
+  private playerHp: number = COMBAT.playerMaxHp;
+  private attackCooldownMs = 0;
+  private swingT = 0;
+  private hurtTimerMs = 0;
+  private sinceHurtMs = 99999;
+  private knockback = new THREE.Vector3();
+  private weaponGroup: THREE.Group | null = null;
+  private gateHold: { lotId: string; tMs: number } | null = null;
+  private forestUiTimerMs = 0;
+  private qualityLevel = 0;
+  private fpsEma = 60;
+  private qualityTimerMs = 0;
+  private visibilityPaused = false;
+  private beaconRing!: THREE.Mesh;
+  private beaconArrow!: THREE.Mesh;
+  private movedDistance = 0;
+  private lastPlayerPos = new THREE.Vector3();
 
   private effects: DropEffect[] = [];
   private floatTexts: FloatText[] = [];
@@ -262,6 +350,7 @@ export class Game {
     this.buildLights();
     this.buildWorld();
     this.buildWheatField();
+    this.buildForest();
 
     this.player = createPerson({
       skin: 0xf2c79b,
@@ -275,6 +364,7 @@ export class Game {
     this.player.group.rotation.y = this.player.facing;
     this.stackGroup.position.set(0, 1.62, -0.48);
     this.player.group.add(this.stackGroup);
+    this.equipWeaponVisual();
     this.scene.add(this.player.group);
     this.cameraTarget.copy(LAYOUT.playerStart);
 
@@ -288,15 +378,28 @@ export class Game {
 
     this.ui = new GameUi(uiRoot, {
       onBuy: (id) => this.buyUpgrade(id),
+      onCraft: (id) => this.craftWeapon(id),
       onRestart: () => this.restartRun(),
       onToggleMute: () => this.toggleMute(),
       onJoystickSideChange: (side) => this.setJoystickSide(side),
+      onQualityChange: (quality) => this.setQuality(quality),
+      onSkipTutorial: () => {
+        this.save.tutorialDone = true;
+        this.persist();
+        this.refreshUi();
+      },
       onPanelToggle: (open) => {
         this.paused = open;
         if (open) this.cancelJoystick();
       },
     });
 
+    this.buildBeacon();
+    this.applyQuality();
+    document.addEventListener('visibilitychange', () => {
+      this.visibilityPaused = document.hidden;
+      if (document.hidden) this.cancelJoystick();
+    });
     this.applyLevelUnlocks(false);
     this.spawnCustomer();
     this.spawnTimerMs = 1600;
@@ -661,8 +764,10 @@ export class Game {
     headGeometry.translate(0, 1.0, 0);
     this.stalkMesh = new THREE.InstancedMesh(stalkGeometry, mat(0xd9a441), count);
     this.headMesh = new THREE.InstancedMesh(headGeometry, mat(0xf6c453), count);
-    this.stalkMesh.castShadow = true;
-    this.headMesh.castShadow = true;
+    // Instanced wheat receiving shadows is enough; casting from ~500
+    // instances is the single biggest shadow-pass cost on mobile.
+    this.stalkMesh.castShadow = false;
+    this.headMesh.castShadow = false;
     this.stalkMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.headMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(this.stalkMesh, this.headMesh);
@@ -872,6 +977,18 @@ export class Game {
       xpCurrentLevel: levelDefFor(this.save.level).xpRequired,
       xpNextLevel: LEVELS[this.save.level]?.xpRequired ?? null,
       customersServed: this.save.customersServed,
+      resources: { ...this.save.resources },
+      weapon: this.save.weapon,
+      ownedWeapons: [...this.save.ownedWeapons],
+      playerHp: this.playerHp,
+      playerMaxHp: COMBAT.playerMaxHp,
+      lotLabel: this.currentLotLabel(),
+      quality: this.save.quality,
+      questText: this.save.tutorialDone
+        ? null
+        : (TUTORIAL_STEPS[this.save.tutorialStep]?.text ?? null),
+      questStep: Math.min(this.save.tutorialStep, TUTORIAL_STEPS.length),
+      questTotal: TUTORIAL_STEPS.length,
     });
   }
 
@@ -1080,7 +1197,8 @@ export class Game {
   }
 
   private burst(position: THREE.Vector3, color: number, count = 16, power = 1): void {
-    for (let i = 0; i < count; i++) {
+    const scaled = Math.max(4, Math.round(count * [1, 0.75, 0.5, 0.3][this.qualityLevel]));
+    for (let i = 0; i < scaled; i++) {
       let dot = this.burstPool.pop();
       if (!dot) {
         dot = {
@@ -1092,7 +1210,7 @@ export class Game {
       dot.mesh.material = mat(color);
       dot.mesh.position.copy(position);
       dot.mesh.visible = true;
-      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.35;
+      const angle = (i / scaled) * Math.PI * 2 + Math.random() * 0.35;
       const speed = (1.6 + Math.random() * 1.8) * power;
       dot.velocity.set(
         Math.cos(angle) * speed,
@@ -1573,11 +1691,15 @@ export class Game {
   }
 
   private restartRun(): void {
-    const { joystickSide, muted } = this.save;
+    const { joystickSide, muted, quality, tutorialStep, tutorialDone, seenHints } = this.save;
     clearSave();
     this.save = defaultSave();
     this.save.joystickSide = joystickSide;
     this.save.muted = muted;
+    this.save.quality = quality;
+    this.save.tutorialStep = tutorialStep;
+    this.save.tutorialDone = tutorialDone;
+    this.save.seenHints = seenHints;
     this.audio.muted = muted;
     this.gameOver = false;
     this.deadlockTimerMs = 0;
@@ -1612,6 +1734,10 @@ export class Game {
     this.headMesh.instanceMatrix.needsUpdate = true;
     this.player.group.position.copy(LAYOUT.playerStart);
     this.playerVelocity.set(0, 0, 0);
+    this.playerHp = COMBAT.playerMaxHp;
+    this.knockback.set(0, 0, 0);
+    this.resetForest();
+    this.equipWeaponVisual();
     this.spawnCustomer();
     this.persist();
     this.refreshUi();
@@ -1702,9 +1828,40 @@ export class Game {
 
   private collides(x: number, z: number): boolean {
     const r = TUNING.player.radius;
-    return COLLIDERS.some(
-      (rect) => x > rect.minX - r && x < rect.maxX + r && z > rect.minZ - r && z < rect.maxZ + r,
-    );
+    if (
+      COLLIDERS.some(
+        (rect) => x > rect.minX - r && x < rect.maxX + r && z > rect.minZ - r && z < rect.maxZ + r,
+      )
+    ) {
+      return true;
+    }
+    // Forest obstacles are small circles so the farmer slips between them.
+    for (const lot of this.lots) {
+      for (const obstacle of lot.obstacles) {
+        if (!obstacle.alive) continue;
+        const radius = obstacle.kind === 'branch' ? 0.45 : 0.62;
+        if (Math.hypot(x - obstacle.x, z - obstacle.z) < radius + r * 0.7) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Farm bounds, plus any opened/cleared forest lot and its gate apron. */
+  private allowedArea(x: number, z: number): boolean {
+    const b = this.currentBounds();
+    if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) return true;
+    for (const lot of this.lots) {
+      const state = this.save.lots[lot.def.id];
+      const gateDist = Math.hypot(x - lot.def.gate.x, z - lot.def.gate.z);
+      if (gateDist < 1.7) return true;
+      if (state === 'locked') continue;
+      const minX = lot.def.center.x - lot.def.width / 2;
+      const maxX = lot.def.center.x + lot.def.width / 2;
+      const minZ = lot.def.center.z - lot.def.depth / 2;
+      const maxZ = lot.def.center.z + lot.def.depth / 2;
+      if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) return true;
+    }
+    return false;
   }
 
   private updatePlayer(deltaSec: number): void {
@@ -1714,19 +1871,14 @@ export class Game {
     this.playerVelocity.lerp(desired, Math.min(1, deltaSec * 10));
 
     const pos = this.player.group.position;
-    const bounds = this.currentBounds();
-    const nextX = THREE.MathUtils.clamp(
-      pos.x + this.playerVelocity.x * deltaSec,
-      bounds.minX,
-      bounds.maxX,
-    );
-    if (!this.collides(nextX, pos.z)) pos.x = nextX;
-    const nextZ = THREE.MathUtils.clamp(
-      pos.z + this.playerVelocity.z * deltaSec,
-      bounds.minZ,
-      bounds.maxZ,
-    );
-    if (!this.collides(pos.x, nextZ)) pos.z = nextZ;
+    // Knockback from creature hits decays quickly.
+    pos.x += this.knockback.x * deltaSec;
+    pos.z += this.knockback.z * deltaSec;
+    this.knockback.multiplyScalar(Math.max(0, 1 - deltaSec * 7));
+    const nextX = pos.x + this.playerVelocity.x * deltaSec;
+    if (this.allowedArea(nextX, pos.z) && !this.collides(nextX, pos.z)) pos.x = nextX;
+    const nextZ = pos.z + this.playerVelocity.z * deltaSec;
+    if (this.allowedArea(pos.x, nextZ) && !this.collides(pos.x, nextZ)) pos.z = nextZ;
 
     const speedFactor = Math.min(1, this.playerVelocity.length() / speed);
     faceDirection(this.player, this.playerVelocity.x, this.playerVelocity.z, deltaSec);
@@ -1849,11 +2001,728 @@ export class Game {
     if (this.joyPointerId === null) this.positionIdleJoystick();
   }
 
+
+  /* ----------------------------- Forest lots ----------------------------- */
+
+  private buildForest(): void {
+    const forge = createForge();
+    forge.position.set(LAYOUT.forge.x, 0, LAYOUT.forge.z);
+    forge.rotation.y = 0.5;
+    this.scene.add(forge);
+    const forgeSign = new Bubble('#fff8e7', '#5d4037', 1.05);
+    forgeSign.setText('⚒️ Forge');
+    forgeSign.sprite.position.set(LAYOUT.forge.x, 4.3, LAYOUT.forge.z);
+    this.scene.add(forgeSign.sprite);
+    for (const def of FOREST_LOTS) this.buildForestLot(def);
+  }
+
+  private resetForest(): void {
+    for (const lot of this.lots) this.scene.remove(lot.group);
+    this.lots = [];
+    for (const def of FOREST_LOTS) this.buildForestLot(def);
+  }
+
+  private buildForestLot(def: ForestLotDef): void {
+    const group = new THREE.Group();
+    const state = this.save.lots[def.id] ?? 'locked';
+    const clearedIds = new Set(this.save.lotClearedIds[def.id] ?? []);
+    const minX = def.center.x - def.width / 2;
+    const maxX = def.center.x + def.width / 2;
+    const minZ = def.center.z - def.depth / 2;
+    const maxZ = def.center.z + def.depth / 2;
+
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(def.width + 1.6, def.depth + 1.6),
+      mat(state === 'cleared' ? 0x8fd35f : 0x4e7d33),
+    );
+    ground.rotation.set(-Math.PI / 2, 0, def.id.length * 0.03);
+    ground.position.set(def.center.x, 0.014, def.center.z);
+    ground.receiveShadow = true;
+    group.add(ground);
+
+    // Perimeter fence with a gap at the gate.
+    const fenceGroup = new THREE.Group();
+    const sides: [number, number, number, number][] = [
+      [minX, minZ, maxX, minZ],
+      [maxX, minZ, maxX, maxZ],
+      [maxX, maxZ, minX, maxZ],
+      [minX, maxZ, minX, minZ],
+    ];
+    for (const [x1, z1, x2, z2] of sides) {
+      const length = Math.hypot(x2 - x1, z2 - z1);
+      const gateT =
+        Math.abs(x2 - x1) > Math.abs(z2 - z1)
+          ? (def.gate.x - x1) / (x2 - x1 || 1)
+          : (def.gate.z - z1) / (z2 - z1 || 1);
+      const onSide =
+        def.gate.x >= Math.min(x1, x2) - 0.6 && def.gate.x <= Math.max(x1, x2) + 0.6 &&
+        def.gate.z >= Math.min(z1, z2) - 0.6 && def.gate.z <= Math.max(z1, z2) + 0.6 &&
+        gateT > 0.05 && gateT < 0.95;
+      if (!onSide) {
+        fenceGroup.add(createFence(x1, z1, x2, z2));
+      } else {
+        const gap = 1.6 / length;
+        const a = Math.max(0, gateT - gap);
+        const b = Math.min(1, gateT + gap);
+        if (a > 0.02) fenceGroup.add(createFence(x1, z1, x1 + (x2 - x1) * a, z1 + (z2 - z1) * a));
+        if (b < 0.98) fenceGroup.add(createFence(x1 + (x2 - x1) * b, z1 + (z2 - z1) * b, x2, z2));
+      }
+    }
+    group.add(fenceGroup);
+
+    const gate = createGate();
+    gate.position.set(def.gate.x, 0, def.gate.z);
+    gate.rotation.y = Math.abs(def.gate.x - minX) < 1 || Math.abs(def.gate.x - maxX) < 1 ? Math.PI / 2 : 0;
+    group.add(gate);
+    const gateDoor = gate.getObjectByName('gate-door') ?? null;
+    if (state !== 'locked' && gateDoor) gateDoor.rotation.y = -1.9;
+    fenceGroup.visible = state !== 'cleared';
+    gate.visible = state !== 'cleared';
+
+    // Buy pad ring at the gate.
+    const pad = new THREE.Mesh(
+      new THREE.RingGeometry(0.85, 1.05, 28),
+      new THREE.MeshBasicMaterial({ color: 0xffd43b, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }),
+    );
+    pad.rotation.x = -Math.PI / 2;
+    pad.position.set(def.gate.x, 0.05, def.gate.z);
+    pad.visible = state === 'locked';
+    group.add(pad);
+
+    const sign = new Bubble('#fff8e7', '#5d4037', 1.3);
+    sign.sprite.position.set(def.gate.x, 3.6, def.gate.z);
+    group.add(sign.sprite);
+
+    // Deterministic scatter so every player sees the same lot.
+    let seed = def.id.split('').reduce((sum, ch) => sum * 31 + ch.charCodeAt(0), 7);
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    const placed: { x: number; z: number }[] = [{ x: def.gate.x, z: def.gate.z }];
+    const scatter = (): { x: number; z: number } => {
+      for (let tries = 0; tries < 40; tries++) {
+        const x = minX + 1.5 + rand() * (def.width - 3);
+        const z = minZ + 1.5 + rand() * (def.depth - 3);
+        if (placed.every((p) => Math.hypot(p.x - x, p.z - z) > 2.3)) {
+          placed.push({ x, z });
+          return { x, z };
+        }
+      }
+      const fallback = { x: def.center.x + (rand() - 0.5) * 4, z: def.center.z + (rand() - 0.5) * 4 };
+      placed.push(fallback);
+      return fallback;
+    };
+
+    const obstacles: ForestObstacle[] = [];
+    const addObstacle = (kind: ObstacleKind, index: number, iron = false) => {
+      const id = `${kind}-${index}`;
+      const pos = scatter();
+      const obj =
+        kind === 'tree'
+          ? index % 2
+            ? createPine(0.95 + rand() * 0.35)
+            : createTree(0.9 + rand() * 0.3)
+          : kind === 'rock'
+            ? createRock(iron)
+            : createBranchPile();
+      obj.position.set(pos.x, 0, pos.z);
+      obj.rotation.y = rand() * Math.PI * 2;
+      const baseHp = kind === 'tree' ? 34 : kind === 'rock' ? 44 : 12;
+      const hp = Math.round(baseHp * def.toughness);
+      const bubble = new Bubble('#ffffff', '#4e342e', 0.72);
+      bubble.sprite.position.set(pos.x, kind === 'tree' ? 4.4 : 2.1, pos.z);
+      bubble.sprite.visible = false;
+      const alive = state !== 'cleared' && !clearedIds.has(id);
+      obj.visible = alive;
+      group.add(obj, bubble.sprite);
+      obstacles.push({
+        id, kind, iron, group: obj, x: pos.x, z: pos.z,
+        hp, maxHp: hp, alive, shakeT: 0, fallT: 0, bubble,
+      });
+    };
+    for (let i = 0; i < def.trees; i++) addObstacle('tree', i);
+    for (let i = 0; i < def.rocks; i++) addObstacle('rock', i, i < def.ironRocks);
+    for (let i = 0; i < def.branches; i++) addObstacle('branch', i);
+
+    const creatures: ForestCreature[] = [];
+    for (const spawn of def.creatures) {
+      for (let i = 0; i < spawn.count; i++) {
+        const id = `${spawn.type}-${i}`;
+        const pos = scatter();
+        const obj = createCreature(spawn.type);
+        obj.position.set(pos.x, 0, pos.z);
+        obj.rotation.y = rand() * Math.PI * 2;
+        const bubble = new Bubble('#ffebee', '#b71c1c', 0.8);
+        bubble.sprite.position.set(pos.x, 2.3, pos.z);
+        const alive = state !== 'cleared' && !clearedIds.has(id);
+        obj.visible = alive;
+        bubble.sprite.visible = alive;
+        group.add(obj, bubble.sprite);
+        const creature: ForestCreature = {
+          id, type: spawn.type, group: obj,
+          hp: CREATURES[spawn.type].hp, maxHp: CREATURES[spawn.type].hp,
+          alive, wanderTarget: { ...pos }, wanderTimerMs: rand() * 2000,
+          attackCooldownMs: 0, phase: rand() * Math.PI * 2, bubble,
+        };
+        this.refreshCreatureBubble(creature);
+        creatures.push(creature);
+      }
+    }
+
+    const lot: ForestLot = {
+      def, group, fenceGroup, gateDoor, sign, ground,
+      obstacles, creatures, total: obstacles.length + creatures.length,
+    };
+    this.lots.push(lot);
+    this.scene.add(group);
+    this.refreshLotSign(lot);
+  }
+
+  private lotProgress(lot: ForestLot): { cleared: number; total: number } {
+    const alive =
+      lot.obstacles.filter((o) => o.alive).length + lot.creatures.filter((c) => c.alive).length;
+    return { cleared: lot.total - alive, total: lot.total };
+  }
+
+  private refreshLotSign(lot: ForestLot): void {
+    const state = this.save.lots[lot.def.id];
+    if (state === 'locked') {
+      lot.sign.setText(`🔒 ${lot.def.name}\n$${lot.def.price}`);
+    } else if (state === 'cleared') {
+      lot.sign.setText(`🌻 ${lot.def.name}`);
+    } else {
+      const { cleared, total } = this.lotProgress(lot);
+      lot.sign.setText(`🌲 ${lot.def.name} ${cleared}/${total}`);
+    }
+  }
+
+  private currentLotLabel(): string | null {
+    const pos = this.player.group.position;
+    for (const lot of this.lots) {
+      const gateDist = Math.hypot(pos.x - lot.def.gate.x, pos.z - lot.def.gate.z);
+      const inside =
+        Math.abs(pos.x - lot.def.center.x) <= lot.def.width / 2 &&
+        Math.abs(pos.z - lot.def.center.z) <= lot.def.depth / 2;
+      if (!inside && gateDist > 4) continue;
+      const state = this.save.lots[lot.def.id];
+      if (state === 'locked') return `🔒 ${lot.def.name} — stand at gate to open ($${lot.def.price})`;
+      if (state === 'cleared') return `🌻 ${lot.def.name} cleared!`;
+      const { cleared, total } = this.lotProgress(lot);
+      return `🌲 ${lot.def.name}: clear ${cleared}/${total}`;
+    }
+    return null;
+  }
+
+  private equipWeaponVisual(): void {
+    if (this.weaponGroup) this.weaponGroup.removeFromParent();
+    this.weaponGroup = createWeapon(this.save.weapon);
+    this.weaponGroup.position.set(0.08, -0.68, 0.08);
+    this.weaponGroup.rotation.set(0.5, 0, -0.25);
+    this.weaponGroup.scale.setScalar(0.92);
+    this.player.armR.add(this.weaponGroup);
+  }
+
+  private craftWeapon(id: WeaponId): void {
+    const def = WEAPONS.find((w) => w.id === id);
+    if (!def) return;
+    if (!this.save.ownedWeapons.includes(id)) {
+      const canCraft = Object.entries(def.recipe).every(
+        ([res, qty]) => this.save.resources[res as ResourceId] >= (qty ?? 0),
+      );
+      if (!canCraft) {
+        this.audio.denied();
+        return;
+      }
+      for (const [res, qty] of Object.entries(def.recipe)) {
+        this.save.resources[res as ResourceId] -= qty ?? 0;
+      }
+      this.save.ownedWeapons.push(id);
+      this.audio.upgrade();
+      const pos = new THREE.Vector3(LAYOUT.forge.x, 2.2, LAYOUT.forge.z);
+      this.burst(pos, 0xffa726, 18, 1);
+      this.floatText(pos, `${def.icon} ${def.name} crafted!`, '#e65100');
+    }
+    this.save.weapon = id;
+    this.equipWeaponVisual();
+    this.persist();
+    this.refreshUi();
+  }
+
+  private weaponDef() {
+    return WEAPONS.find((w) => w.id === this.save.weapon) ?? WEAPONS[0];
+  }
+
+  private dropResource(resource: ResourceId, qty: number, from: THREE.Vector3): void {
+    for (let i = 0; i < qty; i++) {
+      const item = createResourceItem(resource);
+      const target = this.player.group.position.clone();
+      target.y = 1.5;
+      this.spawnDrop(item, from.clone(), target, {
+        duration: 0.55,
+        delay: i * 0.09,
+        spin: 6,
+        arcHeight: 1.1,
+        onArrive: () => {
+          item.removeFromParent();
+          this.save.resources[resource] += 1;
+          this.audio.pickup();
+          this.persist();
+          this.refreshUi();
+        },
+      });
+    }
+  }
+
+  private markCleared(lot: ForestLot, id: string): void {
+    const list = this.save.lotClearedIds[lot.def.id] ?? [];
+    if (!list.includes(id)) list.push(id);
+    this.save.lotClearedIds[lot.def.id] = list;
+    this.refreshLotSign(lot);
+    this.persist();
+    this.refreshUi();
+    const { cleared, total } = this.lotProgress(lot);
+    if (cleared >= total && this.save.lots[lot.def.id] === 'open') {
+      this.save.lots[lot.def.id] = 'cleared';
+      lot.fenceGroup.visible = false;
+      lot.ground.material = mat(0x8fd35f);
+      this.save.money += lot.def.rewardMoney;
+      this.audio.upgrade();
+      const pos = new THREE.Vector3(lot.def.center.x, 2.6, lot.def.center.z);
+      this.burst(pos, 0xffd43b, 30, 1.4);
+      this.ui.showBanner(
+        `🌻 ${lot.def.name} cleared!`,
+        `Farm expanded · +$${lot.def.rewardMoney} · +${lot.def.rewardXp} XP`,
+      );
+      this.refreshLotSign(lot);
+      this.addXp(lot.def.rewardXp);
+      this.persist();
+      this.refreshUi();
+    }
+  }
+
+  private refreshCreatureBubble(creature: ForestCreature): void {
+    const def = CREATURES[creature.type];
+    creature.bubble.setText(`${def.icon} ${Math.max(0, Math.ceil(creature.hp))}`, creature.hp / creature.maxHp);
+  }
+
+  private hurtPlayer(damage: number, fromX: number, fromZ: number): void {
+    if (this.hurtTimerMs > 0 || this.gameOver) return;
+    this.hurtTimerMs = COMBAT.hurtIFramesMs;
+    this.sinceHurtMs = 0;
+    this.playerHp = Math.max(0, this.playerHp - damage);
+    const pos = this.player.group.position;
+    const dx = pos.x - fromX;
+    const dz = pos.z - fromZ;
+    const length = Math.hypot(dx, dz) || 1;
+    this.knockback.set((dx / length) * 7, 0, (dz / length) * 7);
+    this.audio.denied();
+    this.floatText(new THREE.Vector3(pos.x, 2.9, pos.z), `💔 -${damage}`, '#c62828');
+    this.burst(new THREE.Vector3(pos.x, 1.4, pos.z), 0xef5350, 10, 0.8);
+    if (this.playerHp <= 0) {
+      // Death: respawn at the barn, carried stack dropped.
+      this.carrying = { wheat: 0, egg: 0, apple: 0, milk: 0, pumpkin: 0 };
+      this.carryingOrder = [];
+      this.rebuildStack();
+      pos.set(4.2, 0, -8.6);
+      this.playerVelocity.set(0, 0, 0);
+      this.knockback.set(0, 0, 0);
+      this.playerHp = COMBAT.playerMaxHp;
+      this.hurtTimerMs = 1500;
+      this.ui.showBanner('💫 Knocked out!', 'You wake up at the barn — your carried stack was dropped.');
+      this.audio.leave();
+    }
+    this.refreshUi();
+  }
+
+  private updateForest(deltaSec: number): void {
+    const deltaMs = deltaSec * 1000;
+    const pos = this.player.group.position;
+    this.hurtTimerMs = Math.max(0, this.hurtTimerMs - deltaMs);
+    this.sinceHurtMs += deltaMs;
+    if (this.sinceHurtMs > COMBAT.regenDelayMs && this.playerHp < COMBAT.playerMaxHp) {
+      const before = this.playerHp;
+      this.playerHp = Math.min(COMBAT.playerMaxHp, this.playerHp + COMBAT.regenPerSec * deltaSec);
+      if (Math.ceil(before / 20) !== Math.ceil(this.playerHp / 20)) this.refreshUi();
+    }
+    this.forestUiTimerMs -= deltaMs;
+    if (this.forestUiTimerMs <= 0) {
+      this.forestUiTimerMs = 500;
+      this.refreshUi();
+    }
+
+    // Gate purchase: stand on the pad and hold briefly to open the lot.
+    let holdingLot: ForestLot | null = null;
+    for (const lot of this.lots) {
+      if (this.save.lots[lot.def.id] !== 'locked') continue;
+      const gateDist = Math.hypot(pos.x - lot.def.gate.x, pos.z - lot.def.gate.z);
+      if (gateDist < 1.5) holdingLot = lot;
+    }
+    if (holdingLot) {
+      if (this.save.money < holdingLot.def.price) {
+        this.gateHold = null;
+      } else {
+        if (this.gateHold?.lotId !== holdingLot.def.id) {
+          this.gateHold = { lotId: holdingLot.def.id, tMs: 0 };
+        }
+        this.gateHold.tMs += deltaMs;
+        if (this.gateHold.tMs >= COMBAT.gateHoldMs) {
+          this.save.money -= holdingLot.def.price;
+          this.save.lots[holdingLot.def.id] = 'open';
+          if (holdingLot.gateDoor) holdingLot.gateDoor.rotation.y = -1.9;
+          this.audio.upgrade();
+          this.burst(new THREE.Vector3(holdingLot.def.gate.x, 2, holdingLot.def.gate.z), 0xffd43b, 22, 1.1);
+          this.ui.showBanner(`🌲 ${holdingLot.def.name} opened!`, 'Chop, mine and clear it to expand your farm.');
+          this.refreshLotSign(holdingLot);
+          this.gateHold = null;
+          this.persist();
+          this.refreshUi();
+        }
+      }
+    } else {
+      this.gateHold = null;
+    }
+
+    // Distance-cull far lots entirely (big draw-call saving on mobile).
+    for (const lot of this.lots) {
+      const dist = Math.hypot(pos.x - lot.def.center.x, pos.z - lot.def.center.z);
+      lot.group.visible = dist < 36;
+    }
+
+    // Creatures: wander in their lot, aggro-chase, bite with cooldown.
+    for (const lot of this.lots) {
+      const lotOpen = this.save.lots[lot.def.id] === 'open';
+      for (const creature of lot.creatures) {
+        if (!creature.alive) continue;
+        const def = CREATURES[creature.type];
+        const cpos = creature.group.position;
+        const distToPlayer = Math.hypot(pos.x - cpos.x, pos.z - cpos.z);
+        creature.attackCooldownMs = Math.max(0, creature.attackCooldownMs - deltaMs);
+        let moveX = 0;
+        let moveZ = 0;
+        let speed = 0;
+        if (lotOpen && distToPlayer < def.aggroRadius) {
+          if (distToPlayer > COMBAT.creatureAttackRange) {
+            moveX = (pos.x - cpos.x) / (distToPlayer || 1);
+            moveZ = (pos.z - cpos.z) / (distToPlayer || 1);
+            speed = def.speed;
+          } else if (creature.attackCooldownMs <= 0) {
+            creature.attackCooldownMs = COMBAT.creatureAttackCooldownMs;
+            creature.group.position.y = 0.35;
+            this.hurtPlayer(def.damage, cpos.x, cpos.z);
+          }
+        } else {
+          creature.wanderTimerMs -= deltaMs;
+          if (creature.wanderTimerMs <= 0) {
+            creature.wanderTimerMs = 2200 + Math.random() * 2200;
+            creature.wanderTarget = {
+              x: lot.def.center.x + (Math.random() - 0.5) * (lot.def.width - 3),
+              z: lot.def.center.z + (Math.random() - 0.5) * (lot.def.depth - 3),
+            };
+          }
+          const dx = creature.wanderTarget.x - cpos.x;
+          const dz = creature.wanderTarget.z - cpos.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.4) {
+            moveX = dx / dist;
+            moveZ = dz / dist;
+            speed = 0.85;
+          }
+        }
+        if (speed > 0) {
+          cpos.x += moveX * speed * deltaSec;
+          cpos.z += moveZ * speed * deltaSec;
+          creature.phase += deltaSec * (speed > 1 ? 11 : 6);
+          cpos.y = Math.abs(Math.sin(creature.phase)) * 0.09;
+          const targetRot = Math.atan2(moveX, moveZ);
+          let diff = targetRot - creature.group.rotation.y;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          creature.group.rotation.y += diff * Math.min(1, deltaSec * 8);
+        } else {
+          cpos.y = Math.max(0, cpos.y - deltaSec * 2.2);
+        }
+        creature.bubble.sprite.position.set(cpos.x, 2.3, cpos.z);
+      }
+
+      // Obstacle shake / fall animation.
+      for (const obstacle of lot.obstacles) {
+        if (obstacle.shakeT > 0) {
+          obstacle.shakeT = Math.max(0, obstacle.shakeT - deltaSec * 3.2);
+          obstacle.group.rotation.z = Math.sin(obstacle.shakeT * 26) * 0.07 * obstacle.shakeT;
+        }
+        if (!obstacle.alive && obstacle.fallT > 0) {
+          obstacle.fallT = Math.max(0, obstacle.fallT - deltaSec * 1.4);
+          const t = 1 - obstacle.fallT;
+          if (obstacle.kind === 'tree') {
+            obstacle.group.rotation.x = -t * (Math.PI / 2) * 0.92;
+            obstacle.group.position.y = -t * t * 0.4;
+          } else {
+            obstacle.group.scale.setScalar(Math.max(0.01, 1 - t));
+            obstacle.group.position.y = -t * 0.5;
+          }
+          if (obstacle.fallT <= 0) obstacle.group.visible = false;
+        }
+      }
+    }
+
+    // Auto-attack: nearest creature first, else nearest obstacle, in range.
+    this.attackCooldownMs = Math.max(0, this.attackCooldownMs - deltaMs);
+    if (this.swingT > 0) {
+      this.swingT = Math.max(0, this.swingT - deltaSec * 3.4);
+      const swing = Math.sin((1 - this.swingT) * Math.PI);
+      this.player.armR.rotation.x = -2.1 * swing;
+    }
+    if (this.attackCooldownMs > 0) return;
+    let bestCreature: { lot: ForestLot; creature: ForestCreature; dist: number } | null = null;
+    let bestObstacle: { lot: ForestLot; obstacle: ForestObstacle; dist: number } | null = null;
+    for (const lot of this.lots) {
+      if (this.save.lots[lot.def.id] !== 'open') continue;
+      for (const creature of lot.creatures) {
+        if (!creature.alive) continue;
+        const dist = Math.hypot(pos.x - creature.group.position.x, pos.z - creature.group.position.z);
+        if (dist <= COMBAT.attackRange + 0.4 && (!bestCreature || dist < bestCreature.dist)) {
+          bestCreature = { lot, creature, dist };
+        }
+      }
+      for (const obstacle of lot.obstacles) {
+        if (!obstacle.alive) continue;
+        const dist = Math.hypot(pos.x - obstacle.x, pos.z - obstacle.z);
+        if (dist <= COMBAT.attackRange && (!bestObstacle || dist < bestObstacle.dist)) {
+          bestObstacle = { lot, obstacle, dist };
+        }
+      }
+    }
+    const weapon = this.weaponDef();
+    if (bestCreature) {
+      const { lot, creature } = bestCreature;
+      this.attackCooldownMs = weapon.cooldownMs;
+      this.swingT = 1;
+      faceDirection(this.player, creature.group.position.x - pos.x, creature.group.position.z - pos.z, 1);
+      creature.hp -= weapon.damage;
+      this.audio.pickup();
+      this.floatText(
+        new THREE.Vector3(creature.group.position.x, 2.5, creature.group.position.z),
+        `-${weapon.damage}`,
+        '#c62828',
+      );
+      this.refreshCreatureBubble(creature);
+      if (creature.hp <= 0) {
+        creature.alive = false;
+        creature.group.visible = false;
+        creature.bubble.sprite.visible = false;
+        const def = CREATURES[creature.type];
+        this.burst(new THREE.Vector3(creature.group.position.x, 1.1, creature.group.position.z), 0xef5350, 16, 1);
+        this.dropResource(def.drop, def.dropQty, new THREE.Vector3(creature.group.position.x, 1, creature.group.position.z));
+        this.floatText(new THREE.Vector3(creature.group.position.x, 3, creature.group.position.z), `${def.icon} defeated! +${def.xp} XP`, '#6a1b9a');
+        this.addXp(def.xp);
+        this.markCleared(lot, creature.id);
+      }
+    } else if (bestObstacle) {
+      const { lot, obstacle } = bestObstacle;
+      this.attackCooldownMs = weapon.cooldownMs;
+      this.swingT = 1;
+      faceDirection(this.player, obstacle.x - pos.x, obstacle.z - pos.z, 1);
+      obstacle.hp -= weapon.chopPower;
+      obstacle.shakeT = 1;
+      this.audio.pickup();
+      obstacle.bubble.sprite.visible = obstacle.hp > 0;
+      obstacle.bubble.setText(
+        `${obstacle.kind === 'tree' ? '🌲' : obstacle.kind === 'rock' ? (obstacle.iron ? '⛏️' : '🪨') : '🪵'} ${Math.max(0, Math.ceil(obstacle.hp))}`,
+        Math.max(0, obstacle.hp / obstacle.maxHp),
+      );
+      if (obstacle.hp <= 0) {
+        obstacle.alive = false;
+        obstacle.fallT = 1;
+        obstacle.bubble.sprite.visible = false;
+        const from = new THREE.Vector3(obstacle.x, 1.1, obstacle.z);
+        if (obstacle.kind === 'tree') this.dropResource('wood', 3, from);
+        else if (obstacle.kind === 'branch') this.dropResource('wood', 2, from);
+        else if (obstacle.iron) {
+          this.dropResource('iron', 2, from);
+          this.dropResource('stone', 1, from);
+        } else this.dropResource('stone', 3, from);
+        this.burst(from, obstacle.kind === 'rock' ? 0xbdbdbd : 0x8bc34a, 12, 0.9);
+        this.markCleared(lot, obstacle.id);
+      }
+    }
+  }
+
+
+  /* --------------------- Performance / quality scaling --------------------- */
+
+  private setQuality(quality: QualitySetting): void {
+    this.save.quality = quality;
+    this.qualityLevel = quality === 'low' ? 2 : 0;
+    this.fpsEma = 60;
+    this.applyQuality();
+    this.persist();
+    this.refreshUi();
+  }
+
+  /**
+   * Quality tiers: 0 = full (DPR≤2, 2048 shadows), 1 = DPR 1.5,
+   * 2 = DPR 1.25 + 1024 shadows, 3 = DPR 1 + shadows off.
+   * Auto mode steps down when sustained FPS < 30 (see frame()).
+   */
+  private applyQuality(): void {
+    if (this.save.quality === 'low') this.qualityLevel = Math.max(this.qualityLevel, 2);
+    if (this.save.quality === 'high') this.qualityLevel = 0;
+    const dprCaps = [2, 1.5, 1.25, 1];
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, dprCaps[this.qualityLevel]));
+    const shadowSizes = [2048, 2048, 1024, 1024];
+    const size = shadowSizes[this.qualityLevel];
+    if (this.sun.shadow.mapSize.x !== size) {
+      this.sun.shadow.mapSize.set(size, size);
+      if (this.sun.shadow.map) {
+        this.sun.shadow.map.dispose();
+        this.sun.shadow.map = null;
+      }
+    }
+    this.sun.castShadow = this.qualityLevel < 3;
+    this.resize();
+  }
+
+  /* ----------------------------- Tutorial ----------------------------- */
+
+  private buildBeacon(): void {
+    this.beaconRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.15, 1.45, 36),
+      new THREE.MeshBasicMaterial({
+        color: 0xffd43b,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthTest: false,
+      }),
+    );
+    this.beaconRing.rotation.x = -Math.PI / 2;
+    this.beaconRing.renderOrder = 40;
+    this.beaconArrow = new THREE.Mesh(
+      new THREE.ConeGeometry(0.42, 0.95, 14),
+      new THREE.MeshBasicMaterial({ color: 0xff9800, depthTest: false }),
+    );
+    this.beaconArrow.rotation.x = Math.PI;
+    this.beaconArrow.renderOrder = 41;
+    this.scene.add(this.beaconRing, this.beaconArrow);
+    this.lastPlayerPos.copy(this.player.group.position);
+  }
+
+  private tutorialTarget(): { x: number; z: number } {
+    const step = TUTORIAL_STEPS[this.save.tutorialStep];
+    const pos = this.player.group.position;
+    if (!step) return { x: pos.x, z: pos.z };
+    switch (step.target) {
+      case 'wheat': return { x: -3.6, z: -8.5 };
+      case 'truck': return { x: LAYOUT.sellZone.x, z: LAYOUT.sellZone.z };
+      case 'cashPad': return { x: LAYOUT.cashPad.x, z: LAYOUT.cashPad.z };
+      case 'stall': return { x: LAYOUT.stall.x - 1.5, z: LAYOUT.stall.z };
+      case 'coop': return { x: LAYOUT.eggCrate.x, z: LAYOUT.eggCrate.z };
+      case 'forestGate': return { x: FOREST_LOTS[0].gate.x, z: FOREST_LOTS[0].gate.z };
+      case 'forge': return { x: LAYOUT.forge.x, z: LAYOUT.forge.z + 1.8 };
+      default: return { x: pos.x, z: pos.z };
+    }
+  }
+
+  private tutorialStepDone(stepId: string): boolean {
+    switch (stepId) {
+      case 'move': return this.movedDistance > 3;
+      case 'harvest': return this.carrying.wheat > 0 || this.save.customersServed > 0;
+      case 'fill': return this.carryingTotal() >= 5 || this.save.customersServed > 0;
+      case 'sell': return this.save.customersServed > 0 || this.cashPileValue > 0 || this.pendingCash > 0;
+      case 'cash': return this.save.money > 0 || this.save.totalEarned > 0;
+      case 'upgrade': return Object.values(this.save.levels).some((level) => level > 0);
+      case 'level2': return this.save.level >= 2;
+      case 'forest':
+        return this.save.resources.wood > 0 || this.save.lots[FOREST_LOTS[0].id] !== 'locked';
+      case 'craft': return this.save.ownedWeapons.length > 1;
+      default: return true;
+    }
+  }
+
+  private seenHintOnce(id: string, title: string, sub: string): void {
+    if (this.save.seenHints.includes(id)) return;
+    this.save.seenHints.push(id);
+    this.ui.showBanner(title, sub);
+    this.persist();
+  }
+
+  private updateTutorial(deltaSec: number): void {
+    const pos = this.player.group.position;
+    this.movedDistance += Math.hypot(pos.x - this.lastPlayerPos.x, pos.z - this.lastPlayerPos.z);
+    this.lastPlayerPos.copy(pos);
+
+    // First-time contextual hints (after / alongside the quest chain).
+    if (this.carryingTotal() >= this.capacity()) {
+      this.seenHintOnce('backpack-full', '🎒 Backpack full!', 'Sell at the truck, or buy a Taller Stack upgrade.');
+    }
+    const nearForge = Math.hypot(pos.x - LAYOUT.forge.x, pos.z - LAYOUT.forge.z) < 3.4;
+    if (nearForge) {
+      this.seenHintOnce('forge', '⚒️ The Forge', 'Tap ⚒️ up top to craft stronger axes and swords from forest resources.');
+    }
+    const creatureNear = this.lots.some(
+      (lot) =>
+        this.save.lots[lot.def.id] === 'open' &&
+        lot.creatures.some(
+          (c) => c.alive && Math.hypot(pos.x - c.group.position.x, pos.z - c.group.position.z) < 6,
+        ),
+    );
+    if (creatureNear) {
+      this.seenHintOnce('creature', '🐗 Wild creature!', 'You swing automatically. Watch your hearts — run away to heal.');
+    }
+
+    if (this.save.tutorialDone) {
+      this.beaconRing.visible = false;
+      this.beaconArrow.visible = false;
+      return;
+    }
+    let advanced = false;
+    while (
+      this.save.tutorialStep < TUTORIAL_STEPS.length &&
+      this.tutorialStepDone(TUTORIAL_STEPS[this.save.tutorialStep].id)
+    ) {
+      this.save.tutorialStep += 1;
+      advanced = true;
+    }
+    if (this.save.tutorialStep >= TUTORIAL_STEPS.length) {
+      this.save.tutorialDone = true;
+      this.ui.showBanner('🎓 Tutorial complete!', 'Expand the farm, clear forest lots, and craft better weapons.');
+      advanced = true;
+    }
+    if (advanced) {
+      this.audio.upgrade();
+      this.persist();
+      this.refreshUi();
+    }
+    const target = this.tutorialTarget();
+    const t = performance.now() / 1000;
+    this.beaconRing.visible = true;
+    this.beaconArrow.visible = true;
+    this.beaconRing.position.set(target.x, 0.09, target.z);
+    const pulse = 1 + Math.sin(t * 4) * 0.13;
+    this.beaconRing.scale.set(pulse, pulse, 1);
+    this.beaconArrow.position.set(target.x, 3.1 + Math.abs(Math.sin(t * 3.2)) * 0.55, target.z);
+    void deltaSec;
+  }
+
   /* ----------------------------- Loop ----------------------------- */
 
   private frame(): void {
-    const deltaSec = Math.min(this.clock.getDelta(), 0.05);
-    if (!this.paused && !this.gameOver) {
+    const rawDelta = this.clock.getDelta();
+    const deltaSec = Math.min(rawDelta, 0.05);
+    if (rawDelta > 0) {
+      const fps = 1 / Math.max(rawDelta, 1 / 240);
+      this.fpsEma = this.fpsEma * 0.95 + Math.min(fps, 120) * 0.05;
+      this.qualityTimerMs += deltaSec * 1000;
+      if (this.qualityTimerMs > 2000) {
+        this.qualityTimerMs = 0;
+        if (this.save.quality === 'auto' && this.fpsEma < 30 && this.qualityLevel < 3) {
+          this.qualityLevel += 1;
+          this.applyQuality();
+        }
+      }
+    }
+    if (!this.paused && !this.gameOver && !this.visibilityPaused) {
       this.updatePlayer(deltaSec);
       this.updateWheat(deltaSec);
       this.updateEggs(deltaSec * 1000);
@@ -1861,6 +2730,7 @@ export class Game {
       this.updateSelling(deltaSec * 1000);
       this.updateCashCollection();
       this.updateCustomers(deltaSec);
+      this.updateForest(deltaSec);
 
       this.spawnTimerMs -= deltaSec * 1000;
       if (this.spawnTimerMs <= 0) {
@@ -1868,6 +2738,7 @@ export class Game {
         this.spawnTimerMs = TUNING.customers.spawnIntervalMs;
       }
       this.updateDeadlock(deltaSec * 1000);
+      this.updateTutorial(deltaSec);
       this.hintTimerMs -= deltaSec * 1000;
       if (this.hintTimerMs <= 0) {
         this.updateHint();

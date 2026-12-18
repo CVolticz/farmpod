@@ -524,7 +524,7 @@ export function createFence(x1: number, z1: number, x2: number, z2: number): THR
   const fence = new THREE.Group();
   const length = Math.hypot(x2 - x1, z2 - z1);
   const angle = Math.atan2(x2 - x1, z2 - z1);
-  const posts = Math.max(2, Math.round(length / 1.6) + 1);
+  const posts = Math.max(2, Math.round(length / 2.6) + 1);
   for (let i = 0; i < posts; i++) {
     const t = i / (posts - 1);
     fence.add(box(0.16, 1.05, 0.16, 0xf7f3e8, x1 + (x2 - x1) * t, 0.52, z1 + (z2 - z1) * t));
@@ -534,5 +534,191 @@ export function createFence(x1: number, z1: number, x2: number, z2: number): THR
     rail.rotation.y = angle;
     fence.add(rail);
   }
+  // Fences are thin; skipping their shadow casting saves a lot of
+  // shadow-pass draw calls for almost no visual difference.
+  fence.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) obj.castShadow = false;
+  });
   return fence;
+}
+
+/* ---------------- Forest lots: obstacles, creatures, forge ---------------- */
+
+import type { CreatureType, ResourceId, WeaponId } from '../config';
+
+/** Mineable rock; iron-bearing rocks get rusty-orange flecks. */
+export function createRock(iron: boolean): THREE.Group {
+  const rock = new THREE.Group();
+  const main = mesh(new THREE.DodecahedronGeometry(0.85, 0), iron ? 0x8d8577 : 0x9e9e9e, 0, 0.62, 0);
+  main.scale.set(1.15, 0.85, 1);
+  main.rotation.set(0.4, 0.8, 0.2);
+  rock.add(main);
+  const side = mesh(new THREE.DodecahedronGeometry(0.5, 0), 0x8a8a8a, 0.75, 0.35, 0.3);
+  side.rotation.set(1.1, 0.3, 0.6);
+  rock.add(side);
+  if (iron) {
+    for (const [x, y, z] of [[-0.4, 0.95, 0.55], [0.35, 0.75, 0.7], [0.05, 1.25, 0.25]] as const) {
+      rock.add(ball(0.16, 0xd97b36, x, y, z));
+    }
+  }
+  return rock;
+}
+
+/** Fallen branches/debris pile to clear for wood. */
+export function createBranchPile(): THREE.Group {
+  const pile = new THREE.Group();
+  for (const [rot, y, len] of [[0.4, 0.14, 1.9], [1.25, 0.26, 1.6], [2.3, 0.12, 1.7], [2.95, 0.34, 1.3]] as const) {
+    const log = mesh(new THREE.CylinderGeometry(0.09, 0.12, len, 8), 0x7a4a21, 0, y, 0);
+    log.rotation.set(Math.PI / 2, 0, rot);
+    pile.add(log);
+  }
+  for (const [x, z] of [[-0.5, 0.3], [0.45, -0.25], [0.1, 0.55]] as const) {
+    const leaves = ball(0.32, 0x558b2f, x, 0.3, z);
+    leaves.scale.set(1.2, 0.6, 1);
+    pile.add(leaves);
+  }
+  return pile;
+}
+
+/** Dangerous forest creature (boar/wolf). Front facing +Z. */
+export function createCreature(type: CreatureType): THREE.Group {
+  const g = new THREE.Group();
+  const bodyColor = type === 'boar' ? 0x6d4c41 : 0x78909c;
+  const darkColor = type === 'boar' ? 0x4e342e : 0x546e7a;
+  const body = capsule(0.48, 0.85, bodyColor, 0, 0.78, 0);
+  body.rotation.x = Math.PI / 2;
+  g.add(body);
+  const head = ball(0.42, bodyColor, 0, 0.92, 0.78);
+  head.scale.set(0.95, 0.9, 1.05);
+  g.add(head);
+  if (type === 'boar') {
+    const snout = mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.3, 12), 0xf8bbd0, 0, 0.82, 1.18);
+    snout.rotation.x = Math.PI / 2;
+    g.add(snout);
+    for (const sx of [-1, 1]) {
+      const tusk = mesh(new THREE.ConeGeometry(0.06, 0.34, 8), 0xfff8e1, 0.24 * sx, 0.78, 1.12);
+      tusk.rotation.set(-0.5, 0, -0.35 * sx);
+      g.add(tusk);
+      const ear = mesh(new THREE.ConeGeometry(0.13, 0.3, 8), darkColor, 0.3 * sx, 1.3, 0.62);
+      ear.rotation.z = -0.3 * sx;
+      g.add(ear);
+    }
+    const mane = box(0.24, 0.4, 1.0, darkColor, 0, 1.28, 0.05);
+    mane.rotation.x = 0.15;
+    g.add(mane);
+  } else {
+    const muzzle = box(0.34, 0.3, 0.55, darkColor, 0, 0.8, 1.18);
+    g.add(muzzle);
+    g.add(ball(0.09, 0x263238, 0, 0.88, 1.48));
+    for (const sx of [-1, 1]) {
+      const ear = mesh(new THREE.ConeGeometry(0.14, 0.42, 8), darkColor, 0.26 * sx, 1.38, 0.6);
+      ear.rotation.z = -0.18 * sx;
+      g.add(ear);
+      const eye = ball(0.06, 0xffc107, 0.17 * sx, 1.02, 1.12);
+      g.add(eye);
+    }
+    const tail = capsule(0.11, 0.55, darkColor, 0, 1.0, -0.95);
+    tail.rotation.x = 0.9;
+    g.add(tail);
+  }
+  for (const sx of [-1, 1]) {
+    g.add(ball(0.06, 0x263238, 0.18 * sx, 1.0, 1.08));
+    for (const sz of [-1, 1]) {
+      g.add(mesh(new THREE.CylinderGeometry(0.1, 0.11, 0.62, 8), darkColor, 0.3 * sx, 0.31, 0.45 * sz));
+    }
+  }
+  return g;
+}
+
+/** Smithing forge: stone hearth, chimney, glowing fire, anvil. */
+export function createForge(): THREE.Group {
+  const forge = new THREE.Group();
+  forge.add(box(2.2, 0.5, 1.8, 0x8d8577, 0, 0.25, 0));
+  forge.add(box(1.7, 1.5, 1.3, 0x9e968a, -0.2, 1.2, -0.15));
+  const chimney = mesh(new THREE.CylinderGeometry(0.32, 0.42, 1.7, 10), 0x8d8577, -0.55, 2.7, -0.35);
+  forge.add(chimney);
+  const fire = ball(0.42, 0xff7043, 0.15, 0.95, 0.55);
+  fire.scale.set(1.15, 0.8, 0.7);
+  forge.add(fire);
+  const coals = ball(0.3, 0xffca28, 0.15, 0.82, 0.62);
+  coals.scale.set(1.2, 0.55, 0.8);
+  forge.add(coals);
+  // Anvil in front.
+  forge.add(box(0.55, 0.5, 0.55, 0x6d4c41, 1.15, 0.25, 0.75));
+  forge.add(box(1.05, 0.28, 0.4, 0x546e7a, 1.15, 0.68, 0.75));
+  const horn = mesh(new THREE.ConeGeometry(0.18, 0.55, 10), 0x607d8b, 1.85, 0.68, 0.75);
+  horn.rotation.z = -Math.PI / 2;
+  forge.add(horn);
+  return forge;
+}
+
+/** Weapon held in hand; origin at the grip, blade/head up (+Y). */
+export function createWeapon(id: WeaponId): THREE.Group {
+  const g = new THREE.Group();
+  const handleColor = id === 'woodenAxe' ? 0xa9743f : 0x6d421c;
+  const handle = mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.95, 8), handleColor, 0, 0.32, 0);
+  g.add(handle);
+  if (id === 'woodenAxe' || id === 'stoneAxe') {
+    const headColor = id === 'woodenAxe' ? 0xc98d4b : 0x90a4ae;
+    const head = box(0.16, 0.42, 0.55, headColor, 0, 0.72, 0.22);
+    head.rotation.x = 0.25;
+    g.add(head);
+    g.add(box(0.18, 0.2, 0.2, 0x5d4037, 0, 0.72, 0));
+  } else {
+    const bladeColor = id === 'ironSword' ? 0xb0bec5 : 0xeceff1;
+    const blade = box(0.05, 1.05, 0.16, bladeColor, 0, 1.05, 0);
+    g.add(blade);
+    const tip = mesh(new THREE.ConeGeometry(0.09, 0.3, 4), bladeColor, 0, 1.72, 0);
+    tip.scale.set(0.35, 1, 1);
+    g.add(tip);
+    g.add(box(0.34, 0.08, 0.24, 0xffb300, 0, 0.5, 0));
+    if (id === 'steelSword') g.add(ball(0.08, 0x42a5f5, 0, 0.38, 0));
+  }
+  return g;
+}
+
+/** Small resource drop visual (log / stone chunk / iron nugget). */
+export function createResourceItem(resource: ResourceId): THREE.Group {
+  const g = new THREE.Group();
+  if (resource === 'wood') {
+    const log = mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.72, 10), 0xa9743f);
+    log.rotation.z = Math.PI / 2;
+    g.add(log);
+    for (const sx of [-1, 1]) {
+      const end = mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.04, 10), 0xe8c48a, 0.37 * sx, 0, 0);
+      end.rotation.z = Math.PI / 2;
+      g.add(end);
+    }
+  } else if (resource === 'stone') {
+    const rock = mesh(new THREE.DodecahedronGeometry(0.3, 0), 0x9e9e9e);
+    rock.rotation.set(0.5, 0.9, 0.2);
+    g.add(rock);
+  } else {
+    const nugget = mesh(new THREE.DodecahedronGeometry(0.28, 0), 0x8d8577);
+    nugget.rotation.set(0.3, 1.2, 0.5);
+    g.add(nugget);
+    g.add(ball(0.13, 0xd97b36, 0.12, 0.14, 0.16));
+    g.add(ball(0.1, 0xffa726, -0.14, 0.08, 0.18));
+  }
+  return g;
+}
+
+/** Wooden gate (two posts + crossbar + swinging door slab). */
+export function createGate(): THREE.Group {
+  const gate = new THREE.Group();
+  for (const sx of [-1, 1]) {
+    gate.add(box(0.24, 2.1, 0.24, 0x7a4a21, 1.15 * sx, 1.05, 0));
+    gate.add(ball(0.17, 0x5d4037, 1.15 * sx, 2.2, 0));
+  }
+  gate.add(box(2.7, 0.22, 0.18, 0x8a5a2b, 0, 1.95, 0));
+  const door = new THREE.Group();
+  door.name = 'gate-door';
+  door.position.set(-1.05, 0, 0);
+  for (let i = 0; i < 4; i++) {
+    door.add(box(0.42, 1.35, 0.09, i % 2 ? 0xa9743f : 0x9c6a36, 0.28 + i * 0.46, 0.78, 0));
+  }
+  door.add(box(1.95, 0.16, 0.12, 0x7a4a21, 1.0, 1.32, 0.06));
+  door.add(box(1.95, 0.16, 0.12, 0x7a4a21, 1.0, 0.3, 0.06));
+  gate.add(door);
+  return gate;
 }
