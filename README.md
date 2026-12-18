@@ -1,8 +1,8 @@
 # FarmPod 🌾
 
 A 3D mobile farm tycoon game: run through the wheat field to harvest bales,
-stack them in a wobbling tower on your back, load them into the red truck for
-queued customers, collect the cash pile, and buy upgrades.
+stack them in a wobbling tower on your back, unload them into designated
+market containers for queued customers, collect the cash pile, and buy upgrades.
 
 Built with **Three.js + TypeScript + Vite**, wrapped for iOS/Android with
 **Capacitor**. All models are chunky low-poly primitives built in code — no
@@ -16,13 +16,16 @@ external art or audio assets. Progress saves to `localStorage`.
   applies immediately and is saved.
 - **Run through the wheat** to harvest it. Bales stack on your back; the
   cleared swath regrows over time.
-- **Stand in the white ring by the red truck** to auto-sell to the front
-  customer. Goods fly into the truck bed in parallel batches — every product
-  looks like itself in the stack and in flight (hay bale, egg tray, apple
-  basket, milk can, pumpkin; log bundles / stone / iron ore from the forest).
-  Producer stockpiles and the sell drop area each hold **100 units**
-  (`DROP_AREA_CAPACITY` in `src/config.ts`), so dropping stays smooth and
-  non-blocking; backpack carry capacity is separate and upgradeable.
+- **Stand in the white ring** to unload at the market containers — one
+  designated container per product in an angled row (🌾 wheat bin, 🥚 egg
+  crates, 🍎 apple crate, 🥛 milk rack, 🎃 pumpkin pile; locked ones open
+  as you level up). Unloading is unconditional: each good flies to its own
+  container in parallel batches whether or not a customer wants it yet,
+  and stock visibly piles up under an icon + count label. Each container
+  holds **100 units** (`DROP_AREA_CAPACITY` in `src/config.ts`); customers
+  buy from the matching container, even while you're off harvesting.
+  Producer stockpiles also hold 100 units. Backpack carry capacity is
+  separate and upgradeable.
 - When an order is done, payment appears as a **cash pile on the green pad** —
   walk over it to collect.
 - Spend cash in **⬆ Upgrades**: taller stack, faster boots, wider harvester,
@@ -104,7 +107,7 @@ src/
   game/
     Game.ts          Gameplay + Three.js scene: movement, harvesting, customers,
                      selling, cash pile, camera, effects
-    models.ts        Low-poly primitive models (people, barn, truck, coop, …)
+    models.ts        Low-poly primitive models (people, barn, containers, coop, …)
     sprites.ts       Canvas-texture bubbles (orders, stock, floating text)
 capacitor.config.ts  App id / name / web dir
 ```
@@ -127,7 +130,7 @@ not the call sites.
    the `unlockLevel` at which it becomes available), plus a `LEVELS` row if
    it needs a new level/expansion.
 2. Give it a model in `createItem()` in `src/game/models.ts` (used for the
-   carry stack and fly-to-truck animation).
+   carry stack and fly-to-container animation).
 3. Give it a source: either a harvestable field or a producer like the egg
    crate in `Game.ts` (`updateEggs` is the template), and call
    `addToStack(productId)` when the player collects it.
@@ -228,7 +231,7 @@ step 1, and an SKU (any internal string, e.g. `farmpod-001`).
 - **Screenshots** (required): at minimum the 6.9″ iPhone size
   (1320×2868 or 1290×2796); 6.5″ is also commonly required if you don't
   provide 6.9″. Capture them from the simulator (⌘S) or a device — show
-  harvesting, the bale tower, and the truck, not menus. iPad screenshots are
+  harvesting, the bale tower, and the containers, not menus. iPad screenshots are
   only required if you enable iPad support.
 - **Description, keywords** (100 chars), **support URL** (a page where users
   can reach you — a GitHub repo/issues page works), and a **privacy policy

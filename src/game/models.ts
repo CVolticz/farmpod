@@ -468,47 +468,6 @@ export function createChicken(): THREE.Group {
   return chicken;
 }
 
-/** Red pickup truck — the sell point. Bed is at the back (-Z local). */
-export function createTruck(): { group: THREE.Group; bedAnchor: THREE.Vector3 } {
-  const truck = new THREE.Group();
-  const red = 0xd63a2e;
-
-  // Chassis + bed walls.
-  truck.add(box(1.9, 0.35, 4.6, 0x37474f, 0, 0.62, 0));
-  truck.add(box(1.9, 0.75, 2.5, red, 0, 1.05, -1.0)); // bed block
-  truck.add(box(1.62, 0.12, 2.22, 0x8a5a2b, 0, 1.46, -1.0)); // bed floor (visible)
-  for (const sx of [-1, 1]) {
-    truck.add(box(0.14, 0.5, 2.5, red, 0.88 * sx, 1.62, -1.0));
-  }
-  truck.add(box(1.9, 0.5, 0.14, red, 0, 1.62, -2.22)); // tailgate
-  truck.add(box(1.9, 0.5, 0.14, red, 0, 1.62, 0.22));
-
-  // Cab.
-  truck.add(box(1.85, 1.05, 1.7, red, 0, 1.3, 1.35));
-  const cabTop = box(1.7, 0.85, 1.45, red, 0, 2.2, 1.25);
-  truck.add(cabTop);
-  const windshield = box(1.5, 0.62, 0.08, 0x9fd8ef, 0, 2.28, 1.99);
-  windshield.rotation.x = -0.12;
-  truck.add(windshield);
-  for (const sx of [-1, 1]) {
-    truck.add(box(0.06, 0.55, 1.1, 0x9fd8ef, 0.87 * sx, 2.28, 1.25));
-    const light = ball(0.14, 0xfff3b0, 0.62 * sx, 1.25, 2.22);
-    truck.add(light);
-  }
-  truck.add(box(1.95, 0.28, 0.18, 0xcfd8dc, 0, 0.72, 2.32)); // bumper
-
-  // Wheels.
-  for (const sx of [-1, 1]) {
-    for (const z of [1.55, -1.55]) {
-      const wheel = mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.34, 18), 0x263238, 0.92 * sx, 0.46, z);
-      wheel.rotation.z = Math.PI / 2;
-      const hub = mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.37, 14), 0xcfd8dc, 0.92 * sx, 0.46, z);
-      hub.rotation.z = Math.PI / 2;
-      truck.add(wheel, hub);
-    }
-  }
-  return { group: truck, bedAnchor: new THREE.Vector3(0, 1.85, -1.0) };
-}
 
 /** Open market counter with a low sign — no canopy, so the queue behind it stays visible. */
 export function createStall(): THREE.Group {
@@ -592,6 +551,82 @@ export function createCrate(product: ProductId): THREE.Group {
   }
   crate.userData.stockItems = stockItems;
   return crate;
+}
+
+/**
+ * Designated market container for one product — wheat bin, egg crate
+ * stack, apple crate, milk can rack, pumpkin pile. Stock items are
+ * added by Game.ts into the open top so unloading visibly piles up in
+ * the matching container. Origin at ground, ~1.5 units wide.
+ */
+export function createProductContainer(product: ProductId): THREE.Group {
+  const group = new THREE.Group();
+  group.userData.product = product;
+  const wood = 0xb07a3f;
+  const darkWood = 0x8a5a2b;
+  // Pallet base shared by every container.
+  for (const z of [-0.55, 0, 0.55]) group.add(box(1.6, 0.12, 0.34, wood, 0, 0.08, z));
+  for (const x of [-0.68, 0.68]) group.add(box(0.16, 0.14, 1.45, darkWood, x, 0.2, 0));
+
+  if (product === 'wheat') {
+    // Open slatted hay bin with golden trim.
+    for (const sx of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        group.add(box(0.1, 0.16, 1.45, i === 2 ? 0xf2c14e : wood, 0.72 * sx, 0.42 + i * 0.3, 0));
+        group.add(box(1.45, 0.16, 0.1, i === 2 ? 0xf2c14e : wood, 0, 0.42 + i * 0.3, 0.72 * sx));
+      }
+      group.add(box(0.14, 1.05, 0.14, darkWood, 0.72 * sx, 0.62, 0.72));
+      group.add(box(0.14, 1.05, 0.14, darkWood, 0.72 * sx, 0.62, -0.72));
+    }
+  } else if (product === 'egg') {
+    // Stacked pulp-tray crates with pale trim.
+    for (let level = 0; level < 3; level++) {
+      const y = 0.38 + level * 0.34;
+      group.add(box(1.5, 0.1, 1.5, 0xd7b98a, 0, y, 0));
+      for (const sx of [-1, 1]) {
+        group.add(box(0.09, 0.3, 1.5, 0xb08954, 0.72 * sx, y + 0.12, 0));
+        group.add(box(1.5, 0.3, 0.09, 0xb08954, 0, y + 0.12, 0.72 * sx));
+      }
+    }
+  } else if (product === 'apple') {
+    // Orchard crate with red corner posts.
+    for (let i = 0; i < 3; i++) {
+      const y = 0.42 + i * 0.3;
+      for (const sx of [-1, 1]) {
+        group.add(box(0.1, 0.18, 1.45, wood, 0.72 * sx, y, 0));
+        group.add(box(1.45, 0.18, 0.1, wood, 0, y, 0.72 * sx));
+      }
+    }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      group.add(box(0.16, 1.1, 0.16, 0xc62828, 0.72 * sx, 0.66, 0.72 * sz));
+    }
+  } else if (product === 'milk') {
+    // Galvanized can rack: metal rails + blue band.
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      group.add(box(0.1, 1.05, 0.1, 0x90a4ae, 0.68 * sx, 0.64, 0.68 * sz));
+    }
+    for (const y of [0.42, 0.78, 1.12]) {
+      for (const sx of [-1, 1]) {
+        group.add(box(0.07, 0.09, 1.42, y === 0.78 ? 0x42a5f5 : 0xcfd8dc, 0.68 * sx, y, 0));
+        group.add(box(1.42, 0.09, 0.07, y === 0.78 ? 0x42a5f5 : 0xcfd8dc, 0, y, 0.68 * sx));
+      }
+    }
+    group.add(box(1.4, 0.08, 1.4, 0xb0bec5, 0, 0.3, 0));
+  } else {
+    // Pumpkin pile: low ring fence with orange trim on a pallet.
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2;
+      const post = box(0.12, 0.72, 0.12, darkWood, Math.cos(angle) * 0.78, 0.48, Math.sin(angle) * 0.78);
+      post.rotation.y = -angle;
+      group.add(post);
+    }
+    for (const y of [0.42, 0.76]) {
+      const ring = mesh(new THREE.TorusGeometry(0.78, 0.045, 8, 28), y > 0.5 ? 0xfb8c00 : wood, 0, y, 0);
+      ring.rotation.x = Math.PI / 2;
+      group.add(ring);
+    }
+  }
+  return group;
 }
 
 /* ------------------------------- Nature / fences ------------------------------- */

@@ -16,6 +16,10 @@ export interface DeadlockState {
   dropAreaUnits?: number;
   /** Drop area capacity (DROP_AREA_CAPACITY); full only at this many units. */
   dropAreaCapacity?: number;
+  /** Goods already unloaded into market containers, per product. */
+  counterStock?: Partial<Record<ProductId, number>>;
+  /** Free units in carried products' containers. > 0 means unloading works. */
+  counterRoom?: number;
   money: number;
   levels: Record<UpgradeId, number>;
   customersWalkingIn: boolean;
@@ -47,8 +51,19 @@ export function isBackpackDeadlocked(state: DeadlockState): boolean {
   const totalCarried = Object.values(state.carrying).reduce((sum, n) => sum + n, 0);
   if (state.capacity <= 0 || totalCarried < state.capacity) return false;
 
+  // Unloading into designated containers is unconditional while a carried
+  // product's container has room — demand or not, the backpack can empty.
+  if ((state.counterRoom ?? 0) > 0) return false;
+
   const hasSellableItem = state.queuedProducts.some((product) => state.carrying[product] > 0);
   if (hasSellableItem) return false;
+
+  // Customers buying container stock frees room in that container and
+  // turns it into collectable cash.
+  const counterWillSell = state.queuedProducts.some(
+    (product) => (state.counterStock?.[product] ?? 0) > 0,
+  );
+  if (counterWillSell) return false;
 
   if (state.cashOnPad > 0 || state.pendingCash > 0) return false;
   // A full drop area resolves by collecting the cash pile — not a deadlock.

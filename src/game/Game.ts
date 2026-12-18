@@ -54,12 +54,12 @@ import {
   createGate,
   createItem,
   createPerson,
+  createProductContainer,
   createPine,
   createResourceItem,
   createRock,
   createStall,
   createTree,
-  createTruck,
   createWeapon,
   faceDirection,
   ITEM_STACK_HEIGHTS,
@@ -76,8 +76,16 @@ const LAYOUT = {
   barn: { x: 6.6, z: -12.2 },
   coop: { x: 7.6, z: -5.2 },
   eggCrate: { x: 5.7, z: -3.3 },
-  truck: { x: 6.4, z: 8.5 },
-  sellZone: { x: 3.1, z: 8.5, radius: 2.0 },
+  // Designated market containers in a gentle angled arc east of the
+  // unload ring — one per product, each holding 100 units.
+  containers: {
+    wheat: { x: 6.35, z: 5.3, rot: -0.18 },
+    egg: { x: 5.9, z: 7.0, rot: -0.09 },
+    apple: { x: 5.7, z: 8.7, rot: 0 },
+    milk: { x: 5.9, z: 10.4, rot: 0.09 },
+    pumpkin: { x: 6.35, z: 12.1, rot: 0.18 },
+  } as Record<ProductId, { x: number; z: number; rot: number }>,
+  sellZone: { x: 3.2, z: 8.7, radius: 2.5 },
   cashPad: { x: 0.7, z: 11.8 },
   stall: { x: 8.1, z: 13.2 },
   forge: { x: 3.4, z: -9.4 },
@@ -88,13 +96,13 @@ const LAYOUT = {
   pumpkinPatch: { x: -4.0, z: 19.6 },
   pumpkinCrate: { x: -0.8, z: 19.6 },
   queueSlots: [
-    { x: 5.9, z: 12.1 },
-    { x: 4.0, z: 13.9 },
-    { x: 2.2, z: 15.4 },
-    { x: 0.4, z: 16.8 },
+    { x: 4.6, z: 12.6 },
+    { x: 3.2, z: 13.9 },
+    { x: 1.8, z: 15.2 },
+    { x: 0.4, z: 16.5 },
   ],
   bounds: { minX: -11, maxX: 11, minZ: -16, maxZ: 17 },
-  // ~54° elevation, pulled back a little so the truck, queue, cash pad,
+  // ~54° elevation, pulled back a little so the containers, queue, cash pad,
   // and the area behind the open stall counter stay in view.
   cameraOffset: new THREE.Vector3(5.2, 21.5, 15.2),
 };
@@ -113,7 +121,11 @@ const COLLIDERS: Rect[] = [
   { minX: 4.4, maxX: 8.9, minZ: -14.0, maxZ: -10.5 }, // barn
   { minX: 6.4, maxX: 8.9, minZ: -6.2, maxZ: -4.3 }, // coop
   { minX: 5.3, maxX: 6.1, minZ: -3.7, maxZ: -2.9 }, // egg crate
-  { minX: 4.5, maxX: 8.4, minZ: 7.7, maxZ: 9.3 }, // truck
+  { minX: 5.65, maxX: 7.05, minZ: 4.6, maxZ: 6.0 }, // wheat bin
+  { minX: 5.2, maxX: 6.6, minZ: 6.3, maxZ: 7.7 }, // egg crates
+  { minX: 5.0, maxX: 6.4, minZ: 8.0, maxZ: 9.4 }, // apple crate
+  { minX: 5.2, maxX: 6.6, minZ: 9.7, maxZ: 11.1 }, // milk rack
+  { minX: 5.65, maxX: 7.05, minZ: 11.4, maxZ: 12.8 }, // pumpkin pile
   { minX: 7.0, maxX: 9.2, minZ: 12.5, maxZ: 13.9 }, // stall
   { minX: -15.4, maxX: -12.5, minZ: -0.3, maxZ: 4.3 }, // orchard trees (crate at east edge stays reachable)
   { minX: -15.4, maxX: -12.6, minZ: 9.2, maxZ: 13.0 }, // cows
@@ -146,7 +158,7 @@ interface Customer {
 type EffectPoolKey = ProductId | `resource:${ResourceId}` | 'bill' | 'bundle' | 'none';
 
 interface DropEffect {
-  kind: 'item' | 'sell' | 'cashDeploy' | 'cashCollect';
+  kind: 'item' | 'sell' | 'deposit' | 'cashDeploy' | 'cashCollect';
   object: THREE.Object3D;
   shadow: THREE.Mesh | null;
   from: THREE.Vector3;
@@ -180,6 +192,16 @@ interface Producer {
   stockCap: number;
   bubble: Bubble;
   lockGroup: THREE.Group;
+}
+
+interface MarketContainer {
+  product: ProductId;
+  x: number;
+  z: number;
+  group: THREE.Group;
+  bubble: Bubble;
+  lockGroup: THREE.Group;
+  displayItems: THREE.Group[];
 }
 
 type ObstacleKind = 'tree' | 'rock' | 'branch';
@@ -281,13 +303,18 @@ export class Game {
   private spawnTimerMs = 0;
   private spawnFromLeft = true;
   private sellTimerMs = 0;
+  private depositTimerMs = 0;
   private pickupTimerMs = 0;
   private pendingCash = 0;
+  /** Sold units not yet paid out to the cash pile (customer still buying). */
+  private pendingCashUnits = 0;
   private cashPileValue = 0;
-  /** Sold units whose cash still sits in the drop area (cap: DROP_AREA_CAPACITY). */
+  /** Sold units whose cash is still uncollected (cash-pad accounting). */
   private cashPadUnits = 0;
   private cashPileGroup = new THREE.Group();
-  private truckBed = new THREE.Vector3();
+  /** Designated per-product market containers (100 units each). */
+  private containers = new Map<ProductId, MarketContainer>();
+  private counterBlockedTimerMs = 0;
 
   private lots: ForestLot[] = [];
   private playerHp: number = COMBAT.playerMaxHp;
@@ -564,12 +591,37 @@ export class Game {
     if (this.coopUnlocked()) this.eggStock = 3;
     this.refreshEggBubble();
 
-    const { group: truck, bedAnchor } = createTruck();
-    truck.position.set(LAYOUT.truck.x, 0, LAYOUT.truck.z);
-    truck.rotation.y = Math.PI / 2; // bed faces west, toward the player
-    this.scene.add(truck);
-    this.truckBed = bedAnchor.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
-    this.truckBed.add(new THREE.Vector3(LAYOUT.truck.x, 0, LAYOUT.truck.z));
+    // Market row: one designated container per product in an angled arc.
+    // Unloading flies each good to its matching container; the label
+    // bubble shows icon + stock/100 so unloading visibly worked.
+    for (const def of Object.values(PRODUCTS)) {
+      const spot = LAYOUT.containers[def.id];
+      const group = createProductContainer(def.id);
+      group.position.set(spot.x, 0, spot.z);
+      group.rotation.y = spot.rot;
+      this.scene.add(group);
+      const bubble = new Bubble('#fff8e7', '#4e342e', 1.0);
+      bubble.sprite.position.set(spot.x, 2.85, spot.z);
+      this.scene.add(bubble.sprite);
+      const lockGroup = new THREE.Group();
+      const shade = new THREE.Mesh(
+        new THREE.BoxGeometry(1.9, 1.7, 1.9),
+        new THREE.MeshStandardMaterial({ color: 0x2e4a1e, transparent: true, opacity: 0.42 }),
+      );
+      shade.position.set(spot.x, 0.85, spot.z);
+      lockGroup.add(shade);
+      this.scene.add(lockGroup);
+      this.containers.set(def.id, {
+        product: def.id,
+        x: spot.x,
+        z: spot.z,
+        group,
+        bubble,
+        lockGroup,
+        displayItems: [],
+      });
+    }
+    this.refreshContainerDisplays();
 
     const stall = createStall();
     stall.position.set(LAYOUT.stall.x, 0, LAYOUT.stall.z);
@@ -951,6 +1003,7 @@ export class Game {
       if (this.coopUnlocked() && this.eggStock === 0) this.eggStock = 3;
       this.refreshEggBubble();
     }
+    if (this.containers.size > 0) this.refreshContainerDisplays();
     for (const producer of this.producers) {
       const unlocked = this.save.level >= PRODUCTS[producer.product].unlockLevel;
       producer.lockGroup.visible = !unlocked;
@@ -988,17 +1041,13 @@ export class Game {
     return capacityFor(this.save.levels);
   }
 
-  private frontCustomer(): Customer | undefined {
-    return this.customers.find((c) => c.state !== 'leaving');
-  }
-
   private refreshUi(): void {
     this.ui.update({
       money: this.save.money,
       carrying: { ...this.carrying },
       capacity: this.capacity(),
-      dropAreaUnits: this.cashPadUnits,
-      dropAreaCapacity: DROP_AREA_CAPACITY,
+      dropAreaUnits: this.counterStockTotal(),
+      dropAreaCapacity: DROP_AREA_CAPACITY * Object.keys(PRODUCTS).length,
       levels: { ...this.save.levels },
       muted: this.save.muted,
       joystickSide: this.save.joystickSide,
@@ -1405,6 +1454,8 @@ export class Game {
     if (this.pendingCash > 0) {
       this.addToCashPile(this.pendingCash);
       this.pendingCash = 0;
+      this.pendingCashUnits = 0;
+      this.refreshContainerDisplays();
     }
   }
 
@@ -1434,7 +1485,7 @@ export class Game {
       const arrived = this.movePersonToward(customer.person, slot.x, slot.z, deltaSec);
       if (arrived) {
         customer.state = 'waiting';
-        // Face the truck while waiting at the front.
+        // Face the containers while waiting at the front.
         if (index === 0) faceDirection(customer.person, 1, -0.4, deltaSec);
       }
       if (customer.state === 'waiting') {
@@ -1612,27 +1663,160 @@ export class Game {
     return Math.hypot(pos.x - LAYOUT.sellZone.x, pos.z - LAYOUT.sellZone.z) <= LAYOUT.sellZone.radius;
   }
 
+  /* ---------------- Market containers ----------------
+   * One designated container per product (wheat bin, egg crates, apple
+   * crate, milk rack, pumpkin pile), each holding DROP_AREA_CAPACITY
+   * (100) units. Unloading is unconditional: standing in the white ring
+   * flies each carried good to its matching container whether or not any
+   * customer wants it. Customers then buy from the matching container
+   * (even while the player is elsewhere); payment lands on the cash pad. */
+
+  private counterStockTotal(): number {
+    return Object.values(this.save.counterStock).reduce((sum, n) => sum + n, 0);
+  }
+
+  /** Free units in a product's own container. */
+  private containerRoom(product: ProductId): number {
+    return Math.max(0, DROP_AREA_CAPACITY - this.save.counterStock[product]);
+  }
+
+  /** Best unload room among carried products; > 0 means unloading works. */
+  private unloadRoom(): number {
+    let room = 0;
+    for (const def of Object.values(PRODUCTS)) {
+      if (this.carrying[def.id] > 0) room = Math.max(room, this.containerRoom(def.id));
+    }
+    return room;
+  }
+
+  private containerPoint(product: ProductId, jitter = 0): THREE.Vector3 {
+    const spot = LAYOUT.containers[product];
+    return new THREE.Vector3(
+      spot.x + ((jitter % 3) - 1) * 0.38,
+      1.25,
+      spot.z + ((Math.floor(jitter / 3) % 3) - 1) * 0.38,
+    );
+  }
+
+  /** Rebuild visible stock piling in each container + its label bubble. */
+  private refreshContainerDisplays(): void {
+    for (const container of this.containers.values()) {
+      for (const item of container.displayItems) this.releaseItem(item);
+      container.displayItems = [];
+      const def = PRODUCTS[container.product];
+      const stock = this.save.counterStock[container.product];
+      const locked = this.save.level < def.unlockLevel;
+      container.lockGroup.visible = locked && stock <= 0;
+      // Pile visibly grows with stock: up to 9 items in a 3x3 grid.
+      const shown = stock <= 0 ? 0 : Math.min(9, 1 + Math.floor((stock - 1) / 4));
+      for (let i = 0; i < shown; i++) {
+        const item = this.acquireItem(container.product);
+        item.scale.setScalar(0.72);
+        item.position.set(
+          container.x + ((i % 3) - 1) * 0.42,
+          0.78 + Math.floor(i / 6) * 0.34,
+          container.z + ((Math.floor(i / 3) % 3) - 1) * 0.42,
+        );
+        item.rotation.y = (i % 4) * 0.4;
+        this.scene.add(item);
+        container.displayItems.push(item);
+      }
+      container.bubble.setText(
+        locked && stock <= 0
+          ? `🔒 Lv ${def.unlockLevel} ${def.icon}`
+          : `${def.icon} ${stock}/${DROP_AREA_CAPACITY}${stock >= DROP_AREA_CAPACITY ? ' FULL' : ''}`,
+      );
+    }
+  }
+
   private updateSelling(deltaMs: number): void {
     this.sellTimerMs -= deltaMs;
-    if (this.sellTimerMs > 0 || !this.playerInSellZone()) return;
-    // Drop area holds up to DROP_AREA_CAPACITY units; full only at 100.
-    if (this.cashPadUnits >= DROP_AREA_CAPACITY) return;
-    const customer = this.frontCustomer();
-    if (!customer || customer.state !== 'waiting' || customer.remaining <= 0) return;
-    if (this.carrying[customer.product] <= 0) return;
+    this.depositTimerMs -= deltaMs;
+    this.counterBlockedTimerMs -= deltaMs;
+    this.depositToContainers();
+    this.serveCustomersFromContainers();
+  }
+
+  /** Fly carried goods to their matching containers — no demand required. */
+  private depositToContainers(): void {
+    if (this.depositTimerMs > 0 || !this.playerInSellZone()) return;
+    const carried = this.carryingTotal();
+    if (carried <= 0) return;
+
+    // Pick from the top of the stack, skipping products whose own
+    // container is full so everything else still unloads.
+    const roomLeft = new Map<ProductId, number>();
+    const items: ProductId[] = [];
+    const maxBatch = Math.min(carried, Math.max(2, Math.ceil(carried / 5)), 8);
+    for (let i = this.carryingOrder.length - 1; i >= 0 && items.length < maxBatch; i--) {
+      const product = this.carryingOrder[i];
+      const room = roomLeft.get(product) ?? this.containerRoom(product);
+      if (room <= 0) continue;
+      roomLeft.set(product, room - 1);
+      items.push(product);
+    }
+
+    if (items.length === 0) {
+      // Never a silent no-op: name the full container(s), throttled.
+      if (this.counterBlockedTimerMs <= 0) {
+        this.counterBlockedTimerMs = 1800;
+        const full = Object.values(PRODUCTS)
+          .filter((def) => this.carrying[def.id] > 0 && this.containerRoom(def.id) <= 0)
+          .map((def) => `${def.icon} ${def.name} ${DROP_AREA_CAPACITY}/${DROP_AREA_CAPACITY}`)
+          .join(' · ');
+        const pos = this.player.group.position;
+        this.floatText(
+          new THREE.Vector3(pos.x, 3.4, pos.z),
+          `🧺 Container full — ${full} · wait for customers to buy`,
+          '#c62828',
+        );
+        this.audio.denied();
+        this.updateHint();
+      }
+      return;
+    }
+
+    const counts = new Map<ProductId, number>();
+    for (const product of items) counts.set(product, (counts.get(product) ?? 0) + 1);
+    const pos = this.player.group.position;
+    const topY = this.stackTopY();
+    items.forEach((product, i) => {
+      const from = new THREE.Vector3(pos.x, topY - i * 0.18, pos.z);
+      this.dropItem(product, from, this.containerPoint(product, i), i * 0.04, 1.15, 'deposit');
+    });
+    for (const [product, count] of counts) {
+      this.removeFromStack(product, count);
+      this.save.counterStock[product] += count;
+      this.queuePopup(
+        `counter:${product}`,
+        PRODUCTS[product].icon,
+        '#ef6c00',
+        count,
+        this.containerPoint(product),
+      );
+    }
+    this.depositTimerMs = TUNING.selling.sellTickMs;
+    this.audio.sell();
+    this.refreshContainerDisplays();
+    this.persist();
+    this.refreshUi();
+    this.updateHint();
+  }
+
+  /** Waiting customers buy from the matching container, in queue order. */
+  private serveCustomersFromContainers(): void {
+    if (this.sellTimerMs > 0) return;
+    const customer = this.customers.find(
+      (c) => c.state === 'waiting' && c.remaining > 0 && this.save.counterStock[c.product] > 0,
+    );
+    if (!customer) return;
 
     const def = PRODUCTS[customer.product];
-    // Parallel batch drain: multiple goods arc into the truck at once with
-    // a short stagger; batch grows with stack size so full stacks empty
-    // quickly. The player can keep moving/collecting while drops fly.
-    const batch = Math.min(
-      customer.remaining,
-      this.carrying[customer.product],
-      DROP_AREA_CAPACITY - this.cashPadUnits,
-      Math.max(2, Math.ceil(this.carrying[customer.product] / 5)),
-      8,
-    );
+    const stock = this.save.counterStock[customer.product];
+    const batch = Math.min(customer.remaining, stock, Math.max(2, Math.ceil(stock / 5)), 8);
+    this.save.counterStock[customer.product] -= batch;
     this.pendingCash += priceFor(def, this.save.levels) * batch;
+    this.pendingCashUnits += batch;
     this.cashPadUnits += batch;
     customer.remaining -= batch;
     customer.patienceMs = Math.min(
@@ -1642,29 +1826,34 @@ export class Game {
     this.sellTimerMs = TUNING.selling.sellTickMs;
     this.audio.sell();
 
-    const pos = this.player.group.position;
-    const topY = this.stackTopY();
+    const target = customer.person.group.position.clone();
+    target.y = 1.7;
     for (let i = 0; i < batch; i++) {
-      const from = new THREE.Vector3(pos.x, topY - i * 0.22, pos.z);
-      this.dropItem(customer.product, from, this.truckBed.clone(), i * 0.04, 1.35, 'sell');
+      this.dropItem(
+        customer.product,
+        this.containerPoint(customer.product, i),
+        target.clone(),
+        i * 0.04,
+        1.2,
+        'sell',
+      );
     }
-    this.removeFromStack(customer.product, batch);
-    this.queuePopup(`sell:${customer.product}`, def.icon, '#2b8a3e', batch, this.truckBed.clone());
+    this.queuePopup(`sell:${customer.product}`, def.icon, '#2b8a3e', batch, target.clone());
     this.addXp(TUNING.xp.perItemSold * batch);
     customer.bubble.setText(
       customer.remaining > 0 ? `${def.icon} ×${customer.remaining}` : '😍',
       customer.patienceMs / TUNING.customers.patienceMs,
     );
+    this.refreshContainerDisplays();
 
     if (customer.remaining <= 0) {
       this.save.customersServed += 1;
       this.addXp(TUNING.xp.perOrderServed);
       this.sendCustomerAway(customer, true);
-      this.refreshUi();
-      this.persist();
-    } else {
-      this.refreshUi();
     }
+    this.refreshUi();
+    this.persist();
+    this.updateHint();
   }
 
   private addToCashPile(value: number): void {
@@ -1673,7 +1862,7 @@ export class Game {
     const pos = new THREE.Vector3(LAYOUT.cashPad.x, 1.9, LAYOUT.cashPad.z);
     this.floatText(
       pos,
-      `💰 $${this.cashPileValue} · ${this.cashPadUnits}/${DROP_AREA_CAPACITY}`,
+      `💰 $${this.cashPileValue} on the cash pad`,
       '#2b8a3e',
     );
   }
@@ -1743,7 +1932,9 @@ export class Game {
 
     const value = this.cashPileValue;
     this.cashPileValue = 0;
-    this.cashPadUnits = 0;
+    // Units still being bought stay counted until their cash lands.
+    this.cashPadUnits = this.pendingCashUnits;
+    this.refreshContainerDisplays();
     this.refreshUi();
     this.audio.served();
     this.floatText(new THREE.Vector3(pos.x, 3.2, pos.z), `+$${value}`);
@@ -1873,8 +2064,10 @@ export class Game {
     }
     this.customers = [];
     this.pendingCash = 0;
+    this.pendingCashUnits = 0;
     this.cashPileValue = 0;
     this.cashPadUnits = 0;
+    this.refreshContainerDisplays();
     this.popupQueue.clear();
     this.clearEffects();
     for (const bundle of this.activeCashBundles) this.releasePooledObject(bundle, 'bundle');
@@ -1918,15 +2111,17 @@ export class Game {
         .map((c) => c.product),
       cashOnPad: this.cashPileValue,
       pendingCash: this.pendingCash,
-      dropAreaUnits: this.cashPadUnits,
-      dropAreaCapacity: DROP_AREA_CAPACITY,
+      dropAreaUnits: this.counterStockTotal(),
+      dropAreaCapacity: DROP_AREA_CAPACITY * Object.keys(PRODUCTS).length,
+      counterStock: this.save.counterStock,
+      counterRoom: this.unloadRoom(),
       money: this.save.money,
       levels: this.save.levels,
       customersWalkingIn: this.customers.some((c) => c.state !== 'waiting'),
       cashAnimating: this.effects.some(
         (e) => e.kind === 'cashDeploy' || e.kind === 'cashCollect',
       ),
-      sellInProgress: this.effects.some((e) => e.kind === 'sell'),
+      sellInProgress: this.effects.some((e) => e.kind === 'sell' || e.kind === 'deposit'),
     });
     if (!deadlocked) {
       this.deadlockTimerMs = 0;
@@ -1949,7 +2144,8 @@ export class Game {
       .map((product) => `${product.icon}×${this.carrying[product.id]}`)
       .join(' ');
     this.ui.showGameOver(
-      `Your backpack is full (${goods}), but nobody in line wants those goods, ` +
+      `Your backpack is full (${goods}), their market containers are full ` +
+        `(${DROP_AREA_CAPACITY}/${DROP_AREA_CAPACITY} each) with nothing selling, ` +
         `there's no cash to collect, and you don't have enough money to expand.`,
       this.save.totalEarned,
       this.save.customersServed,
@@ -1961,32 +2157,30 @@ export class Game {
 
   private updateHint(): void {
     const total = this.carryingTotal();
-    const front = this.frontCustomer();
+    const room = this.unloadRoom();
+    const stock = this.counterStockTotal();
     let hint: string;
-    if (this.cashPadUnits >= DROP_AREA_CAPACITY) {
-      hint = `📦 DROP AREA FULL (${DROP_AREA_CAPACITY}/${DROP_AREA_CAPACITY}) — collect the cash pile!`;
-    } else if (this.cashPileValue > 0) {
-      hint =
-        total >= this.capacity()
-          ? `🎒 BACKPACK FULL — collect the $${this.cashPileValue} cash pile!`
-          : `💰 Walk over the cash pile to collect $${this.cashPileValue}!`;
+    if (total > 0 && room <= 0) {
+      // Blocked unloading always explains itself.
+      const full = Object.values(PRODUCTS)
+        .filter((def) => this.carrying[def.id] > 0)
+        .map((def) => `${def.icon} ${DROP_AREA_CAPACITY}/${DROP_AREA_CAPACITY}`)
+        .join(' · ');
+      hint = `🧺 Container full (${full}) — wait for customers to buy`;
     } else if (total >= this.capacity()) {
-      const anySellable = this.customers.some(
-        (c) => c.state !== 'leaving' && this.carrying[c.product] > 0,
-      );
-      hint = anySellable
-        ? '🎒 BACKPACK FULL — take it to the red truck!'
-        : '🎒 BACKPACK FULL — nobody in line wants these goods!';
-    } else if (front && this.carrying[front.product] > 0 && !this.playerInSellZone()) {
-      hint = `Take the ${PRODUCTS[front.product].icon} to the red truck`;
-    } else if (front && front.product === 'egg' && this.carrying.egg === 0 && total > 0) {
-      hint = 'Customer wants 🥚 — grab some by the coop!';
-    } else if (total === 0) {
-      hint = `Drag on the ${this.save.joystickSide} side to move · run through the 🌾 wheat to harvest`;
-    } else if (this.playerInSellZone()) {
-      hint = 'Loading the truck… 🚚';
+      hint = this.playerInSellZone()
+        ? '🧺 Unloading into the containers…'
+        : '🎒 BACKPACK FULL — unload at the containers (white ring), no customer needed!';
+    } else if (this.cashPileValue > 0) {
+      hint = `💰 Walk over the cash pile to collect $${this.cashPileValue}!`;
+    } else if (total > 0 && this.playerInSellZone()) {
+      hint = '🧺 Unloading — each good flies to its own container';
+    } else if (total > 0) {
+      hint = '🧺 Take goods to the containers (white ring) to unload';
+    } else if (stock > 0) {
+      hint = `🧺 Containers stocked (${stock} goods) — customers are buying; harvest more 🌾`;
     } else {
-      hint = 'Harvest more 🌾, then sell at the truck';
+      hint = `Drag on the ${this.save.joystickSide} side to move · run through the 🌾 wheat to harvest`;
     }
     this.ui.setHint(hint);
   }
@@ -2802,9 +2996,9 @@ export class Game {
   private tutorialStepDone(stepId: string): boolean {
     switch (stepId) {
       case 'move': return this.movedDistance > 3;
-      case 'harvest': return this.carrying.wheat > 0 || this.save.customersServed > 0;
-      case 'fill': return this.carryingTotal() >= 5 || this.save.customersServed > 0;
-      case 'sell': return this.save.customersServed > 0 || this.cashPileValue > 0 || this.pendingCash > 0;
+      case 'harvest': return this.carrying.wheat > 0 || this.counterStockTotal() > 0 || this.save.customersServed > 0;
+      case 'fill': return this.carryingTotal() >= 5 || this.counterStockTotal() > 0 || this.save.customersServed > 0;
+      case 'sell': return this.counterStockTotal() > 0 || this.save.customersServed > 0 || this.cashPileValue > 0 || this.pendingCash > 0;
       case 'cash': return this.save.money > 0 || this.save.totalEarned > 0;
       case 'upgrade': return Object.values(this.save.levels).some((level) => level > 0);
       case 'level2': return this.save.level >= 2;
@@ -2829,7 +3023,7 @@ export class Game {
 
     // First-time contextual hints (after / alongside the quest chain).
     if (this.carryingTotal() >= this.capacity()) {
-      this.seenHintOnce('backpack-full', '🎒 Backpack full!', 'Sell at the truck, or buy a Taller Stack upgrade.');
+      this.seenHintOnce('backpack-full', '🎒 Backpack full!', 'Unload at the containers (white ring) — each product has its own bin, no customer needed.');
     }
     const nearForge = Math.hypot(pos.x - LAYOUT.forge.x, pos.z - LAYOUT.forge.z) < 3.4;
     if (nearForge) {

@@ -224,7 +224,11 @@ export const UPGRADES: UpgradeDef[] = [
 
 /**
  * Units a drop area can hold before it is full: producer stockpiles
- * (egg/apple/milk/pumpkin crates) and the sell drop zone / cash pad.
+ * (egg/apple/milk/pumpkin crates) and EACH designated market container
+ * (wheat bin / egg crates / apple crate / milk rack / pumpkin pile).
+ * Unloading into a product's container is unconditional up to this
+ * capacity — no customer needs to want the goods; customers buy from
+ * the matching container afterwards.
  * Deliberately separate from backpack carry capacity — a deep drop queue
  * lets dropping stay smooth and non-blocking instead of clunky.
  */
@@ -440,7 +444,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
   { id: 'move', text: '👆 Drag the joystick to move around', target: 'player' },
   { id: 'harvest', text: '🌾 Run through the wheat to harvest bales', target: 'wheat' },
   { id: 'fill', text: '🎒 Fill your stack — carry at least 5 goods', target: 'wheat' },
-  { id: 'sell', text: '🚚 Stand by the truck to sell — the drop area holds 100 units', target: 'truck' },
+  { id: 'sell', text: '🧺 Stand in the white ring to unload at the containers — each bin holds 100 units, no customer needed', target: 'truck' },
   { id: 'cash', text: '💰 Walk over the cash pile to collect your money', target: 'cashPad' },
   { id: 'upgrade', text: '⬆️ Open Upgrades and buy your first upgrade', target: 'stall' },
   { id: 'level2', text: '⭐ Keep selling to reach Lv 2 and unlock eggs', target: 'coop' },

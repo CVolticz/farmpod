@@ -5,6 +5,7 @@ import {
   UPGRADES,
   WEAPONS,
   levelForXp,
+  type ProductId,
   type ResourceId,
   type UpgradeId,
   type WeaponId,
@@ -31,12 +32,26 @@ export interface SaveState {
   /** Obstacle/creature ids already cleared, per lot id. */
   lotClearedIds: Record<string, string[]>;
   quality: QualitySetting;
+  /** Goods unloaded into each product's market container (100 max each). */
+  counterStock: Record<ProductId, number>;
   tutorialStep: number;
   tutorialDone: boolean;
   seenHints: string[];
 }
 
 const SAVE_KEY = 'farmpod-save-v2';
+
+/** Container stock from an old/corrupt save: non-negative ints, capped at 100 each. */
+function sanitizeCounterStock(raw: unknown): Record<ProductId, number> {
+  const stock: Record<ProductId, number> = { wheat: 0, egg: 0, apple: 0, milk: 0, pumpkin: 0 };
+  if (!raw || typeof raw !== 'object') return stock;
+  for (const product of Object.keys(stock) as ProductId[]) {
+    const value = (raw as Record<string, unknown>)[product];
+    const n = typeof value === 'number' && Number.isFinite(value) ? Math.floor(value) : 0;
+    stock[product] = Math.max(0, Math.min(100, n));
+  }
+  return stock;
+}
 
 export function defaultSave(): SaveState {
   const levels = {} as Record<UpgradeId, number>;
@@ -56,6 +71,7 @@ export function defaultSave(): SaveState {
     lots: Object.fromEntries(FOREST_LOTS.map((lot) => [lot.id, 'locked' as LotState])),
     lotClearedIds: {},
     quality: 'auto',
+    counterStock: { wheat: 0, egg: 0, apple: 0, milk: 0, pumpkin: 0 },
     tutorialStep: 0,
     tutorialDone: false,
     seenHints: [],
@@ -131,6 +147,7 @@ export function loadSave(): SaveState {
             )
           : {},
       quality: parsed.quality === 'high' || parsed.quality === 'low' ? parsed.quality : 'auto',
+      counterStock: sanitizeCounterStock(parsed.counterStock),
       tutorialStep:
         typeof parsed.tutorialStep === 'number' ? Math.max(0, Math.floor(parsed.tutorialStep)) : 0,
       tutorialDone: parsed.tutorialDone === true,
