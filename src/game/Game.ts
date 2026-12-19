@@ -70,41 +70,110 @@ import { Bubble, createFloatText, disposeSprite } from './sprites';
 
 /* ------------------------------ Layout (world units, XZ plane) ------------------------------ */
 
+/**
+ * Layout: a roomy central yard inside the perimeter fence (barn, forge,
+ * market containers, cash pad, stall, customer queue, wide open lanes).
+ * Producer FIELDS attach OUTSIDE the fence, each with its own fence and
+ * an entrance gap facing the yard; locked fields open at their level.
+ * Forest lots sit farther out beyond the fields, reached by short lanes.
+ * Every field's obstacles stay inside that field's rect with an edge
+ * margin — nothing spills into lanes or neighbouring fields.
+ */
+const YARD: Rect = { minX: -14, maxX: 14, minZ: -18, maxZ: 18 };
+
+interface FieldDef {
+  /** Field rectangle outside the yard fence. */
+  rect: Rect;
+  /** Entrance gap centre on the yard-facing side. */
+  entrance: { x: number; z: number };
+  /** Walkable corridor between yard fence and field fence. */
+  corridor: Rect;
+  unlockLevel: number;
+}
+
+const FIELDS: Record<ProductId, FieldDef> = {
+  // West-north, open from the start.
+  wheat: {
+    rect: { minX: -24, maxX: -15, minZ: -15, maxZ: -3 },
+    entrance: { x: -14.5, z: -9 },
+    corridor: { minX: -15, maxX: -14, minZ: -10.7, maxZ: -7.3 },
+    unlockLevel: 1,
+  },
+  // East-north, Lv 2.
+  egg: {
+    rect: { minX: 15, maxX: 23, minZ: -16, maxZ: -7 },
+    entrance: { x: 14.5, z: -11.5 },
+    corridor: { minX: 14, maxX: 15, minZ: -13.2, maxZ: -9.8 },
+    unlockLevel: 2,
+  },
+  // West-south, Lv 3.
+  apple: {
+    rect: { minX: -24, maxX: -15, minZ: 1, maxZ: 13 },
+    entrance: { x: -14.5, z: 7 },
+    corridor: { minX: -15, maxX: -14, minZ: 5.3, maxZ: 8.7 },
+    unlockLevel: 3,
+  },
+  // South-west, Lv 4.
+  milk: {
+    rect: { minX: -13, maxX: -3, minZ: 19, maxZ: 29 },
+    entrance: { x: -8, z: 18.5 },
+    corridor: { minX: -9.7, maxX: -6.3, minZ: 18, maxZ: 19 },
+    unlockLevel: 4,
+  },
+  // South-east, Lv 5.
+  pumpkin: {
+    rect: { minX: 2, maxX: 13, minZ: 19, maxZ: 29 },
+    entrance: { x: 7.5, z: 18.5 },
+    corridor: { minX: 5.8, maxX: 9.2, minZ: 18, maxZ: 19 },
+    unlockLevel: 5,
+  },
+};
+
+/** Short lanes from the yard fence to each forest-lot gate (beyond the fields). */
+const FOREST_CORRIDORS: Rect[] = [
+  { minX: 14, maxX: 16.5, minZ: -0.2, maxZ: 3.2 }, // East Woods gate (16.5, 1.5)
+  { minX: 7.3, maxX: 10.7, minZ: -21.5, maxZ: -18 }, // North Pines gate (9, -21.5)
+  { minX: -11.7, maxX: -8.3, minZ: -21.5, maxZ: -18 }, // Wolf Hollow gate (-10, -21.5)
+];
+
+/** South yard entrance customers arrive through. */
+const CUSTOMER_GATE = { x: 0.5, z: 18 };
+const CUSTOMER_CORRIDOR: Rect = { minX: -0.9, maxX: 1.9, minZ: 18, maxZ: 20.5 };
+
 const LAYOUT = {
-  playerStart: new THREE.Vector3(1.6, 0, 2.5),
-  field: { minX: -8.1, maxX: 0.9, minZ: -13.5, maxZ: -3.6, step: 0.9 },
-  barn: { x: 6.6, z: -12.2 },
-  coop: { x: 7.6, z: -5.2 },
-  eggCrate: { x: 5.7, z: -3.3 },
-  // Designated market containers in a gentle angled arc east of the
-  // unload ring — one per product, each holding 100 units.
+  playerStart: new THREE.Vector3(0, 0, 1),
+  // Wheat tiles live inside the wheat field rect with a 1-unit edge margin.
+  field: { minX: -23, maxX: -16, minZ: -14, maxZ: -4, step: 0.85 },
+  barn: { x: 8.5, z: -13.5 },
+  forge: { x: -9.5, z: -14.5 },
+  // Coop + chickens + egg crate inside the egg field, clear of its entrance lane.
+  coop: { x: 19.5, z: -12.5 },
+  eggCrate: { x: 16.7, z: -9.6 },
+  // Designated market containers in a gentle angled arc inside the yard's
+  // east side — one per product, each holding 100 units, spaced 2.2 apart
+  // so the farmer slips between them.
   containers: {
-    wheat: { x: 6.35, z: 5.3, rot: -0.18 },
-    egg: { x: 5.9, z: 7.0, rot: -0.09 },
-    apple: { x: 5.7, z: 8.7, rot: 0 },
-    milk: { x: 5.9, z: 10.4, rot: 0.09 },
-    pumpkin: { x: 6.35, z: 12.1, rot: 0.18 },
+    wheat: { x: 9.6, z: 3.5, rot: -0.18 },
+    egg: { x: 9.1, z: 5.7, rot: -0.09 },
+    apple: { x: 8.9, z: 7.9, rot: 0 },
+    milk: { x: 9.1, z: 10.1, rot: 0.09 },
+    pumpkin: { x: 9.6, z: 12.3, rot: 0.18 },
   } as Record<ProductId, { x: number; z: number; rot: number }>,
-  sellZone: { x: 3.2, z: 8.7, radius: 2.5 },
-  cashPad: { x: 0.7, z: 11.8 },
-  stall: { x: 8.1, z: 13.2 },
-  forge: { x: 3.4, z: -9.4 },
-  orchard: { x: -13.6, z: 2.0 },
-  appleCrate: { x: -11.7, z: 2.0 },
-  pasture: { x: -13.6, z: 11.0 },
-  milkCrate: { x: -11.7, z: 11.0 },
-  pumpkinPatch: { x: -4.0, z: 19.6 },
-  pumpkinCrate: { x: -0.8, z: 19.6 },
+  sellZone: { x: 5.6, z: 7.9, radius: 3.1 },
+  cashPad: { x: 1.5, z: 12.5 },
+  stall: { x: 10.6, z: 15.5 },
+  // Producer crates sit inside their fields near (not in) the entrance lane.
+  appleCrate: { x: -16.7, z: 4.8 },
+  milkCrate: { x: -5.2, z: 20.7 },
+  pumpkinCrate: { x: 10.3, z: 20.7 },
   queueSlots: [
-    { x: 4.6, z: 12.6 },
-    { x: 3.2, z: 13.9 },
-    { x: 1.8, z: 15.2 },
-    { x: 0.4, z: 16.5 },
+    { x: 7.8, z: 14.6 },
+    { x: 6.0, z: 15.8 },
+    { x: 4.2, z: 16.6 },
+    { x: 2.4, z: 17.1 },
   ],
-  bounds: { minX: -11, maxX: 11, minZ: -16, maxZ: 17 },
-  // ~54° elevation, pulled back a little so the containers, queue, cash pad,
-  // and the area behind the open stall counter stay in view.
-  cameraOffset: new THREE.Vector3(5.2, 21.5, 15.2),
+  // ~54° elevation, pulled back slightly for the roomier yard.
+  cameraOffset: new THREE.Vector3(3.4, 24.0, 17.2),
 };
 
 interface Rect {
@@ -114,25 +183,30 @@ interface Rect {
   maxZ: number;
 }
 
-// Collision footprints are deliberately inset from the visuals so the
-// farmer slides past buildings instead of snagging on corners. Decorative
-// perimeter trees/pines have no colliders at all.
+// Collision footprints are deliberately well inset from the visuals so the
+// farmer slides past buildings instead of snagging on corners. Only
+// meaningful blockers collide: barn, forge, coop, containers, stall,
+// orchard trunks, cows. Crates, signs, fences, decorative trees/pines,
+// chickens and pumpkin props have no colliders at all.
 const COLLIDERS: Rect[] = [
-  { minX: 4.4, maxX: 8.9, minZ: -14.0, maxZ: -10.5 }, // barn
-  { minX: 6.4, maxX: 8.9, minZ: -6.2, maxZ: -4.3 }, // coop
-  { minX: 5.3, maxX: 6.1, minZ: -3.7, maxZ: -2.9 }, // egg crate
-  { minX: 5.65, maxX: 7.05, minZ: 4.6, maxZ: 6.0 }, // wheat bin
-  { minX: 5.2, maxX: 6.6, minZ: 6.3, maxZ: 7.7 }, // egg crates
-  { minX: 5.0, maxX: 6.4, minZ: 8.0, maxZ: 9.4 }, // apple crate
-  { minX: 5.2, maxX: 6.6, minZ: 9.7, maxZ: 11.1 }, // milk rack
-  { minX: 5.65, maxX: 7.05, minZ: 11.4, maxZ: 12.8 }, // pumpkin pile
-  { minX: 7.0, maxX: 9.2, minZ: 12.5, maxZ: 13.9 }, // stall
-  { minX: -15.4, maxX: -12.5, minZ: -0.3, maxZ: 4.3 }, // orchard trees (crate at east edge stays reachable)
-  { minX: -15.4, maxX: -12.6, minZ: 9.2, maxZ: 13.0 }, // cows
-  { minX: -12.1, maxX: -11.3, minZ: 1.6, maxZ: 2.4 }, // apple crate
-  { minX: -12.1, maxX: -11.3, minZ: 10.6, maxZ: 11.4 }, // milk crate
-  { minX: -1.2, maxX: -0.4, minZ: 19.2, maxZ: 20.0 }, // pumpkin crate
-  { minX: 2.5, maxX: 4.4, minZ: -10.2, maxZ: -8.6 }, // forge
+  { minX: 5.4, maxX: 10.5, minZ: -15.1, maxZ: -12.0 }, // barn + silo (inset)
+  { minX: -10.3, maxX: -8.8, minZ: -15.2, maxZ: -13.9 }, // forge body (anvil walkable)
+  { minX: 18.6, maxX: 20.4, minZ: -13.2, maxZ: -11.9 }, // coop (ramp walkable)
+  { minX: 9.05, maxX: 10.15, minZ: 2.95, maxZ: 4.05 }, // wheat bin
+  { minX: 8.55, maxX: 9.65, minZ: 5.15, maxZ: 6.25 }, // egg crates
+  { minX: 8.35, maxX: 9.45, minZ: 7.35, maxZ: 8.45 }, // apple crate (container)
+  { minX: 8.55, maxX: 9.65, minZ: 9.55, maxZ: 10.65 }, // milk rack
+  { minX: 9.05, maxX: 10.15, minZ: 11.75, maxZ: 12.85 }, // pumpkin pile (container)
+  { minX: 9.7, maxX: 11.5, minZ: 15.0, maxZ: 16.0 }, // stall counter (sign walkable)
+  // Orchard trunks (inside apple field, clear of entrance lane z=7).
+  { minX: -22.65, maxX: -21.95, minZ: 2.85, maxZ: 3.55 },
+  { minX: -20.15, maxX: -19.45, minZ: 4.25, maxZ: 4.95 },
+  { minX: -22.35, maxX: -21.65, minZ: 10.45, maxZ: 11.15 },
+  { minX: -19.85, maxX: -19.15, minZ: 9.45, maxZ: 10.15 },
+  // Cows (inside pasture field, clear of entrance lane x=-8).
+  { minX: -11.6, maxX: -10.4, minZ: 22.4, maxZ: 23.6 },
+  { minX: -6.6, maxX: -5.4, minZ: 24.9, maxZ: 26.1 },
+  { minX: -11.1, maxX: -9.9, minZ: 26.4, maxZ: 27.6 },
 ];
 
 interface WheatTile {
@@ -384,9 +458,9 @@ export class Game {
     this.renderer.toneMappingExposure = 1.08;
     container.appendChild(this.renderer.domElement);
 
-    this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 120);
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 160);
     this.scene.background = new THREE.Color(0x9fd9f6);
-    this.scene.fog = new THREE.Fog(0x9fd9f6, 42, 85);
+    this.scene.fog = new THREE.Fog(0x9fd9f6, 50, 105);
 
     this.buildLights();
     this.buildWorld();
@@ -459,10 +533,10 @@ export class Game {
     this.sun = new THREE.DirectionalLight(0xfff2d9, 2.3);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.camera.left = -17;
-    this.sun.shadow.camera.right = 17;
-    this.sun.shadow.camera.top = 17;
-    this.sun.shadow.camera.bottom = -17;
+    this.sun.shadow.camera.left = -19;
+    this.sun.shadow.camera.right = 19;
+    this.sun.shadow.camera.top = 19;
+    this.sun.shadow.camera.bottom = -19;
     this.sun.shadow.camera.near = 1;
     this.sun.shadow.camera.far = 60;
     this.sun.shadow.bias = -0.0004;
@@ -487,31 +561,45 @@ export class Game {
   }
 
   private buildWorld(): void {
-    // Grass + dirt paths + field soil.
-    this.groundPlane(56, 66, 0x79c94f, -2, 3);
-    // Wide walking lanes at organic angles — nothing here is a rigid grid.
-    this.groundPlane(3.6, 38, 0xe3c184, 2.3, 0, 0.015, 0.045);
-    this.groundPlane(25, 3.6, 0xe3c184, 0, 8.5, 0.015, -0.035);
-    this.groundPlane(25, 3.4, 0xdfbd7c, 0, -1.4, 0.012, 0.05);
-    this.groundPlane(17, 3.2, 0xe3c184, -7.5, 6.5, 0.012, -0.09); // path to west plots
-    this.groundPlane(3.2, 13, 0xe3c184, -0.8, 16.5, 0.012, 0.07); // path to pumpkin patch
-    const field = LAYOUT.field;
-    this.groundPlane(
-      field.maxX - field.minX + 1.6,
-      field.maxZ - field.minZ + 1.6,
-      0xa06a35,
-      (field.minX + field.maxX) / 2,
-      (field.minZ + field.maxZ) / 2,
-      0.02,
-      -0.055,
-    );
-    // Grass patches.
+    // Grass + dirt paths. The yard interior stays wide open; paths lead
+    // to each field entrance and forest-lane gate at organic angles.
+    this.groundPlane(84, 86, 0x79c94f, 2, -2);
+    this.groundPlane(3.3, 37, 0xe3c184, 0.6, 0, 0.015, 0.03); // main N-S lane
+    this.groundPlane(29, 3.2, 0xe3c184, 0, 1.2, 0.014, -0.025); // E-W lane
+    this.groundPlane(16, 3.2, 0xdfbd7c, 4.5, 8.2, 0.013, 0.04); // market lane
+    this.groundPlane(10, 2.9, 0xe3c184, -9.5, -9, 0.013, 0.05); // to wheat gate
+    this.groundPlane(10, 2.9, 0xe3c184, -9.5, 7, 0.013, -0.04); // to orchard gate
+    this.groundPlane(10, 2.9, 0xe3c184, 9.5, -11.5, 0.013, -0.05); // to coop gate
+    this.groundPlane(11, 2.9, 0xdfbd7c, 9, 1.5, 0.012, 0.03); // to East Woods lane
+    this.groundPlane(2.9, 12, 0xe3c184, -8, 13.5, 0.013, 0.04); // to pasture gate
+    this.groundPlane(2.9, 12, 0xe3c184, 7.5, 13.5, 0.013, -0.04); // to pumpkin gate
+    this.groundPlane(3.6, 9, 0xdfbd7c, 0.5, 16.5, 0.012, 0.02); // customer entrance
+    // Field ground inside each field rect (exact size — contained).
+    const fieldGround: [ProductId, number][] = [
+      ['wheat', 0xa06a35],
+      ['egg', 0x8fbf4d],
+      ['apple', 0x8fbf4d],
+      ['milk', 0x74b944],
+      ['pumpkin', 0x8a5a33],
+    ];
+    for (const [product, color] of fieldGround) {
+      const r = FIELDS[product].rect;
+      this.groundPlane(
+        r.maxX - r.minX,
+        r.maxZ - r.minZ,
+        color,
+        (r.minX + r.maxX) / 2,
+        (r.minZ + r.maxZ) / 2,
+        0.02,
+      );
+    }
+    // Grass patches scattered over yard + surroundings (flat, no collision).
     let seed = 1234;
     const rand = () => {
       seed = (seed * 1103515245 + 12345) % 2147483648;
       return seed / 2147483648;
     };
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 30; i++) {
       const patch = new THREE.Mesh(
         new THREE.CircleGeometry(0.5 + rand() * 0.9, 14),
         new THREE.MeshStandardMaterial({
@@ -522,7 +610,7 @@ export class Game {
         }),
       );
       patch.rotation.x = -Math.PI / 2;
-      patch.position.set(-17 + rand() * 30, 0.008, -17 + rand() * 42);
+      patch.position.set(-26 + rand() * 58, 0.008, -34 + rand() * 66);
       patch.receiveShadow = true;
       this.scene.add(patch);
     }
@@ -558,7 +646,7 @@ export class Game {
     coop.position.set(LAYOUT.coop.x, 0, LAYOUT.coop.z);
     coop.rotation.y = -0.35;
     this.scene.add(coop);
-    for (const [x, z, rot] of [[9.6, -3.4, 0.7], [9.9, -6.4, -2.2], [4.9, -6.9, 2.4]] as const) {
+    for (const [x, z, rot] of [[21.6, -9.6, 0.7], [17.3, -14.6, -2.2], [21.2, -14.5, 2.4]] as const) {
       const chicken = createChicken();
       chicken.position.set(x, 0, z);
       chicken.rotation.y = rot;
@@ -571,15 +659,16 @@ export class Game {
 
     // Coop lock overlay + sign (hidden once unlocked).
     this.coopLock = new THREE.Group();
+    const eggRect = FIELDS.egg.rect;
     const shade = new THREE.Mesh(
-      new THREE.BoxGeometry(4.6, 3.6, 3.6),
-      new THREE.MeshStandardMaterial({ color: 0x2e4a1e, transparent: true, opacity: 0.42 }),
+      new THREE.BoxGeometry(eggRect.maxX - eggRect.minX, 3.2, eggRect.maxZ - eggRect.minZ),
+      new THREE.MeshStandardMaterial({ color: 0x2e4a1e, transparent: true, opacity: 0.38 }),
     );
-    shade.position.set(LAYOUT.coop.x, 1.8, LAYOUT.coop.z);
+    shade.position.set((eggRect.minX + eggRect.maxX) / 2, 1.6, (eggRect.minZ + eggRect.maxZ) / 2);
     this.coopLock.add(shade);
     this.coopSign = new Bubble('#fff8e7', '#5d4037', 1.25);
     this.coopSign.setText('🔒 Lv 2 🥚');
-    this.coopSign.sprite.position.set(LAYOUT.coop.x, 4.5, LAYOUT.coop.z);
+    this.coopSign.sprite.position.set(FIELDS.egg.entrance.x + 1.2, 4.1, FIELDS.egg.entrance.z);
     this.coopLock.add(this.coopSign.sprite);
     this.coopLock.visible = !this.coopUnlocked();
     this.scene.add(this.coopLock);
@@ -631,7 +720,7 @@ export class Game {
     // Trees, pines, fences.
     // Decorative trees live on the perimeter, out of the walking lanes.
     const treePositions: [number, number, number, number][] = [
-      [-10.6, -15.2, 1.1, 0.6], [10.8, -15.6, 1.2, 2.1], [-10.8, 6.5, 1.0, 1.3], [11.2, 1.2, 1.05, 4.0],
+      [12.7, -16.6, 1.2, 2.1], [-12.7, 16.4, 1.0, 1.3], [-12.7, 0.5, 1.05, 4.0],
     ];
     for (const [x, z, s, rot] of treePositions) {
       const tree = createTree(s);
@@ -639,21 +728,56 @@ export class Game {
       tree.rotation.y = rot;
       this.scene.add(tree);
     }
-    for (const [x, z, s, rot] of [[-10.9, 15.8, 1.1, 0.9], [11.3, 16.4, 1.15, 2.8]] as const) {
+    for (const [x, z, s, rot] of [[3.5, -16.7, 1.1, 0.9], [12.8, -4.5, 1.15, 2.8]] as const) {
       const pine = createPine(s);
       pine.position.set(x, 0, z);
       pine.rotation.y = rot;
       this.scene.add(pine);
     }
     this.buildExpansionPlots();
+    this.buildFieldFences();
     this.scene.add(this.fenceGroup);
     this.rebuildFence();
   }
 
-  private currentBounds() {
-    return levelDefFor(this.save.level).bounds;
+  /** Fence run along one side, leaving gaps (centre + half-width along the run). */
+  private fenceRun(
+    group: THREE.Group,
+    x1: number,
+    z1: number,
+    x2: number,
+    z2: number,
+    gaps: { center: number; half: number }[] = [],
+  ): void {
+    const horizontal = Math.abs(x2 - x1) > Math.abs(z2 - z1);
+    const start = horizontal ? x1 : z1;
+    const end = horizontal ? x2 : z2;
+    const dir = Math.sign(end - start) || 1;
+    const cuts = gaps
+      .map((g) => [g.center - g.half, g.center + g.half] as [number, number])
+      .sort((a, b) => (a[0] - b[0]) * dir);
+    let cursor = start;
+    const segment = (from: number, to: number) => {
+      if (Math.abs(to - from) < 0.25) return;
+      group.add(
+        horizontal ? createFence(from, z1, to, z1) : createFence(x1, from, x1, to),
+      );
+    };
+    for (const [gapStart, gapEnd] of cuts) {
+      const a = dir > 0 ? gapStart : gapEnd;
+      const b = dir > 0 ? gapEnd : gapStart;
+      segment(cursor, a);
+      cursor = b;
+    }
+    segment(cursor, end);
   }
 
+  private fieldUnlocked(product: ProductId): boolean {
+    if (product === 'egg') return this.coopUnlocked();
+    return this.save.level >= FIELDS[product].unlockLevel;
+  }
+
+  /** Yard perimeter fence; entrance gaps appear as fields unlock. */
   private rebuildFence(): void {
     for (const child of [...this.fenceGroup.children]) {
       child.traverse((obj) => {
@@ -661,39 +785,65 @@ export class Game {
       });
     }
     this.fenceGroup.clear();
-    const b = this.currentBounds();
-    const pad = 0.65;
-    this.fenceGroup.add(createFence(b.minX - pad, b.minZ - pad, b.maxX + pad, b.minZ - pad));
-    this.fenceGroup.add(createFence(b.minX - pad, b.maxZ + pad, b.maxX + pad, b.maxZ + pad));
-    this.fenceGroup.add(createFence(b.minX - pad, b.minZ - pad, b.minX - pad, b.maxZ + pad));
-    this.fenceGroup.add(createFence(b.maxX + pad, b.minZ - pad, b.maxX + pad, b.maxZ + pad));
+    const y = YARD;
+    const pad = 0.35;
+    const gap = 1.7; // half-width of each entrance gap
+    // North side: forest-lane gates (always open).
+    this.fenceRun(this.fenceGroup, y.minX - pad, y.minZ - pad, y.maxX + pad, y.minZ - pad, [
+      { center: -10, half: gap },
+      { center: 9, half: gap },
+    ]);
+    // South side: customer entrance + pasture/pumpkin gates when unlocked.
+    const southGaps = [{ center: CUSTOMER_GATE.x, half: 1.4 }];
+    if (this.fieldUnlocked('milk')) southGaps.push({ center: FIELDS.milk.entrance.x, half: gap });
+    if (this.fieldUnlocked('pumpkin')) {
+      southGaps.push({ center: FIELDS.pumpkin.entrance.x, half: gap });
+    }
+    this.fenceRun(this.fenceGroup, y.minX - pad, y.maxZ + pad, y.maxX + pad, y.maxZ + pad, southGaps);
+    // West side: wheat gate always; orchard gate at Lv 3.
+    const westGaps = [{ center: FIELDS.wheat.entrance.z, half: gap }];
+    if (this.fieldUnlocked('apple')) westGaps.push({ center: FIELDS.apple.entrance.z, half: gap });
+    this.fenceRun(this.fenceGroup, y.minX - pad, y.minZ - pad, y.minX - pad, y.maxZ + pad, westGaps);
+    // East side: East Woods lane always; coop gate at Lv 2.
+    const eastGaps = [{ center: 1.5, half: 1.7 }];
+    if (this.fieldUnlocked('egg')) eastGaps.push({ center: FIELDS.egg.entrance.z, half: gap });
+    this.fenceRun(this.fenceGroup, y.maxX + pad, y.minZ - pad, y.maxX + pad, y.maxZ + pad, eastGaps);
   }
 
-  private makePlotLock(
-    centerX: number,
-    centerZ: number,
-    width: number,
-    depth: number,
-    label: string,
-  ): THREE.Group {
+  /** Each field's own fence outside the yard, entrance gap facing the yard. */
+  private buildFieldFences(): void {
+    for (const product of Object.keys(FIELDS) as ProductId[]) {
+      const { rect: r, entrance } = FIELDS[product];
+      const group = new THREE.Group();
+      const gap = 1.7;
+      // Entrance side is whichever field edge faces the yard.
+      const onWest = Math.abs(entrance.x - r.minX) < Math.abs(entrance.x - r.maxX) &&
+        entrance.x < r.minX + 1;
+      const onEast = entrance.x > r.maxX - 1;
+      const onNorth = entrance.z < r.minZ + 1;
+      this.fenceRun(group, r.minX, r.minZ, r.maxX, r.minZ,
+        onNorth ? [{ center: entrance.x, half: gap }] : []);
+      this.fenceRun(group, r.minX, r.maxZ, r.maxX, r.maxZ, []);
+      this.fenceRun(group, r.minX, r.minZ, r.minX, r.maxZ,
+        onWest ? [{ center: entrance.z, half: gap }] : []);
+      this.fenceRun(group, r.maxX, r.minZ, r.maxX, r.maxZ,
+        onEast ? [{ center: entrance.z, half: gap }] : []);
+      this.scene.add(group);
+    }
+  }
+
+  /** Shade + Lv sign over a locked field (its fence is built separately). */
+  private makePlotLock(rect: Rect, label: string, signX: number, signZ: number): THREE.Group {
     const lock = new THREE.Group();
     const shade = new THREE.Mesh(
-      new THREE.BoxGeometry(width, 3.2, depth),
+      new THREE.BoxGeometry(rect.maxX - rect.minX, 3.2, rect.maxZ - rect.minZ),
       new THREE.MeshStandardMaterial({ color: 0x2e4a1e, transparent: true, opacity: 0.38 }),
     );
-    shade.position.set(centerX, 1.6, centerZ);
+    shade.position.set((rect.minX + rect.maxX) / 2, 1.6, (rect.minZ + rect.maxZ) / 2);
     lock.add(shade);
-    const minX = centerX - width / 2;
-    const maxX = centerX + width / 2;
-    const minZ = centerZ - depth / 2;
-    const maxZ = centerZ + depth / 2;
-    lock.add(createFence(minX, minZ, maxX, minZ));
-    lock.add(createFence(minX, maxZ, maxX, maxZ));
-    lock.add(createFence(minX, minZ, minX, maxZ));
-    lock.add(createFence(maxX, minZ, maxX, maxZ));
     const sign = new Bubble('#fff8e7', '#5d4037', 1.35);
     sign.setText(label);
-    sign.sprite.position.set(centerX, 4.1, centerZ);
+    sign.sprite.position.set(signX, 4.1, signZ);
     lock.add(sign.sprite);
     this.scene.add(lock);
     return lock;
@@ -750,66 +900,68 @@ export class Game {
   }
 
   private buildExpansionPlots(): void {
-    // Lv 3 — apple orchard (west).
-    this.groundPlane(5.6, 7.6, 0x8fbf4d, LAYOUT.orchard.x, LAYOUT.orchard.z, 0.018, 0.1);
+    // Every obstacle below sits inside its field rect with an edge margin
+    // and clear of the entrance lane — nothing spills into the yard/lanes.
+    // Lv 3 — apple orchard field (west, outside the fence).
     for (const [x, z, scale, rot] of [
-      [-14.9, -0.5, 1.05, 0.7],
-      [-12.8, 0.6, 0.95, 2.4],
-      [-14.5, 2.6, 1.1, 4.1],
-      [-13.4, 4.6, 0.95, 1.6],
+      [-22.3, 3.2, 1.05, 0.7],
+      [-19.8, 4.6, 0.95, 2.4],
+      [-22.0, 10.8, 1.1, 4.1],
+      [-19.5, 9.8, 0.95, 1.6],
     ] as const) {
       const tree = createTree(scale);
       tree.position.set(x, 0, z);
       tree.rotation.y = rot;
       this.scene.add(tree);
     }
-    const orchardLock = this.makePlotLock(LAYOUT.orchard.x, LAYOUT.orchard.z, 5.8, 7.8, '🔒 Lv 3 🍎');
+    const orchardLock = this.makePlotLock(
+      FIELDS.apple.rect, '🔒 Lv 3 🍎', FIELDS.apple.entrance.x - 1.2, FIELDS.apple.entrance.z,
+    );
     this.addProducer('apple', LAYOUT.appleCrate, 3200, DROP_AREA_CAPACITY, orchardLock);
 
-    // Lv 4 — cow pasture (southwest).
-    this.groundPlane(5.6, 7.2, 0x74b944, LAYOUT.pasture.x, LAYOUT.pasture.z, 0.018, -0.08);
+    // Lv 4 — cow pasture field (south, outside the fence).
     for (const [x, z, rot] of [
-      [-14.4, 9.6, 0.5],
-      [-13.1, 11.8, -0.7],
-      [-14.7, 12.9, 2.4],
+      [-11.0, 23.0, 0.5],
+      [-6.0, 25.5, -0.7],
+      [-10.5, 27.0, 2.4],
     ] as const) {
       const cow = createCow();
       cow.position.set(x, 0, z);
       cow.rotation.y = rot;
       this.scene.add(cow);
     }
-    const pastureLock = this.makePlotLock(LAYOUT.pasture.x, LAYOUT.pasture.z, 5.8, 7.4, '🔒 Lv 4 🥛');
+    const pastureLock = this.makePlotLock(
+      FIELDS.milk.rect, '🔒 Lv 4 🥛', FIELDS.milk.entrance.x, FIELDS.milk.entrance.z + 1.2,
+    );
     this.addProducer('milk', LAYOUT.milkCrate, 4200, DROP_AREA_CAPACITY, pastureLock);
 
-    // Lv 5 — pumpkin patch (south).
-    this.groundPlane(9.5, 5.2, 0x8a5a33, LAYOUT.pumpkinPatch.x, LAYOUT.pumpkinPatch.z, 0.02, 0.06);
+    // Lv 5 — pumpkin patch field (south, outside the fence).
     let seed = 777;
     const rand = () => {
       seed = (seed * 1103515245 + 12345) % 2147483648;
       return seed / 2147483648;
     };
-    for (let i = 0; i < 11; i++) {
+    const pr = FIELDS.pumpkin.rect;
+    let placedPumpkins = 0;
+    for (let tries = 0; tries < 200 && placedPumpkins < 11; tries++) {
+      // 1.8-unit edge margin; keep the entrance lane (x=7.5) clear.
+      const x = pr.minX + 1.8 + rand() * (pr.maxX - pr.minX - 3.6);
+      const z = pr.minZ + 2.6 + rand() * (pr.maxZ - pr.minZ - 4.4);
+      if (Math.abs(x - FIELDS.pumpkin.entrance.x) < 1.9) continue;
       const pumpkin = createItem('pumpkin');
-      pumpkin.position.set(
-        LAYOUT.pumpkinPatch.x - 3.8 + rand() * 6.4,
-        0.3,
-        LAYOUT.pumpkinPatch.z - 1.9 + rand() * 3.8,
-      );
+      pumpkin.position.set(x, 0.3, z);
       pumpkin.scale.setScalar(1.15 + rand() * 0.7);
       pumpkin.rotation.y = rand() * Math.PI;
       this.scene.add(pumpkin);
       const vine = new THREE.Mesh(new THREE.CircleGeometry(0.55 + rand() * 0.4, 12), mat(0x558b2f));
       vine.rotation.x = -Math.PI / 2;
-      vine.position.set(pumpkin.position.x + 0.45, 0.045, pumpkin.position.z + 0.25);
+      vine.position.set(x + 0.45, 0.045, z + 0.25);
       vine.receiveShadow = true;
       this.scene.add(vine);
+      placedPumpkins++;
     }
     const pumpkinLock = this.makePlotLock(
-      LAYOUT.pumpkinPatch.x,
-      LAYOUT.pumpkinPatch.z,
-      9.7,
-      5.4,
-      '🔒 Lv 5 🎃',
+      FIELDS.pumpkin.rect, '🔒 Lv 5 🎃', FIELDS.pumpkin.entrance.x, FIELDS.pumpkin.entrance.z + 1.2,
     );
     this.addProducer('pumpkin', LAYOUT.pumpkinCrate, 5200, DROP_AREA_CAPACITY, pumpkinLock);
   }
@@ -1409,11 +1561,10 @@ export class Game {
     const person = createPerson(palette);
     const fromLeft = this.spawnFromLeft;
     this.spawnFromLeft = !this.spawnFromLeft;
-    const bounds = this.currentBounds();
     person.group.position.set(
-      fromLeft ? bounds.minX - 1.5 : bounds.maxX + 1.5,
+      CUSTOMER_GATE.x + (fromLeft ? -1.1 : 1.1),
       0,
-      fromLeft ? 14.5 : 11,
+      CUSTOMER_GATE.z + 2.6,
     );
     person.facing = fromLeft ? Math.PI / 2 : -Math.PI / 2;
     person.group.rotation.y = person.facing;
@@ -1431,11 +1582,7 @@ export class Game {
       patienceMs: TUNING.customers.patienceMs,
       state: 'entering',
       bubble,
-      exit: new THREE.Vector3(
-        fromLeft ? bounds.maxX + 1.5 : bounds.minX - 1.5,
-        0,
-        fromLeft ? 11 : 15,
-      ),
+      exit: new THREE.Vector3(CUSTOMER_GATE.x, 0, CUSTOMER_GATE.z + 3),
     });
   }
 
@@ -2180,7 +2327,7 @@ export class Game {
     } else if (stock > 0) {
       hint = `🧺 Containers stocked (${stock} goods) — customers are buying; harvest more 🌾`;
     } else {
-      hint = `Drag on the ${this.save.joystickSide} side to move · run through the 🌾 wheat to harvest`;
+      hint = `Drag on the ${this.save.joystickSide} side to move · 🌾 wheat field is through the west gate`;
     }
     this.ui.setHint(hint);
   }
@@ -2200,17 +2347,28 @@ export class Game {
     for (const lot of this.lots) {
       for (const obstacle of lot.obstacles) {
         if (!obstacle.alive) continue;
-        const radius = obstacle.kind === 'branch' ? 0.45 : 0.62;
-        if (Math.hypot(x - obstacle.x, z - obstacle.z) < radius + r * 0.7) return true;
+        const radius = obstacle.kind === 'branch' ? 0.34 : 0.48;
+        if (Math.hypot(x - obstacle.x, z - obstacle.z) < radius + r * 0.6) return true;
       }
     }
     return false;
   }
 
-  /** Farm bounds, plus any opened/cleared forest lot and its gate apron. */
+  /**
+   * Walkable area: the yard inside the perimeter fence, each unlocked
+   * field outside it plus its entrance corridor, the customer entrance,
+   * forest-lane corridors, and any opened/cleared forest lot + gate apron.
+   */
   private allowedArea(x: number, z: number): boolean {
-    const b = this.currentBounds();
-    if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) return true;
+    const inRect = (r: Rect) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
+    if (inRect(YARD) || inRect(CUSTOMER_CORRIDOR)) return true;
+    for (const product of Object.keys(FIELDS) as ProductId[]) {
+      if (!this.fieldUnlocked(product)) continue;
+      if (inRect(FIELDS[product].rect) || inRect(FIELDS[product].corridor)) return true;
+    }
+    for (const corridor of FOREST_CORRIDORS) {
+      if (inRect(corridor)) return true;
+    }
     for (const lot of this.lots) {
       const state = this.save.lots[lot.def.id];
       const gateDist = Math.hypot(x - lot.def.gate.x, z - lot.def.gate.z);
@@ -2225,21 +2383,41 @@ export class Game {
     return false;
   }
 
+  /**
+   * Axis-separated movement in small substeps: the farmer slides along
+   * obstacles and around corners instead of sticking, and can always
+   * walk out if somehow inside a collider (e.g. after knockback).
+   */
+  private tryMove(dx: number, dz: number): void {
+    const pos = this.player.group.position;
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 0.12));
+    for (let i = 0; i < steps; i++) {
+      const stepX = dx / steps;
+      const stepZ = dz / steps;
+      const escaping = this.collides(pos.x, pos.z);
+      const nextX = pos.x + stepX;
+      if (this.allowedArea(nextX, pos.z) && (escaping || !this.collides(nextX, pos.z))) {
+        pos.x = nextX;
+      }
+      const nextZ = pos.z + stepZ;
+      if (this.allowedArea(pos.x, nextZ) && (escaping || !this.collides(pos.x, nextZ))) {
+        pos.z = nextZ;
+      }
+    }
+  }
+
   private updatePlayer(deltaSec: number): void {
     const input = this.inputWorldVector();
     const speed = speedFor(this.save.levels);
     const desired = new THREE.Vector3(input.x * speed, 0, input.z * speed);
     this.playerVelocity.lerp(desired, Math.min(1, deltaSec * 10));
 
-    const pos = this.player.group.position;
-    // Knockback from creature hits decays quickly.
-    pos.x += this.knockback.x * deltaSec;
-    pos.z += this.knockback.z * deltaSec;
+    // Knockback from creature hits decays quickly; both it and normal
+    // movement go through tryMove so neither can shove the farmer into
+    // a collider or out of the walkable area.
+    this.tryMove(this.knockback.x * deltaSec, this.knockback.z * deltaSec);
     this.knockback.multiplyScalar(Math.max(0, 1 - deltaSec * 7));
-    const nextX = pos.x + this.playerVelocity.x * deltaSec;
-    if (this.allowedArea(nextX, pos.z) && !this.collides(nextX, pos.z)) pos.x = nextX;
-    const nextZ = pos.z + this.playerVelocity.z * deltaSec;
-    if (this.allowedArea(pos.x, nextZ) && !this.collides(pos.x, nextZ)) pos.z = nextZ;
+    this.tryMove(this.playerVelocity.x * deltaSec, this.playerVelocity.z * deltaSec);
 
     const speedFactor = Math.min(1, this.playerVelocity.length() / speed);
     faceDirection(this.player, this.playerVelocity.x, this.playerVelocity.z, deltaSec);
@@ -2394,10 +2572,10 @@ export class Game {
     const maxZ = def.center.z + def.depth / 2;
 
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(def.width + 1.6, def.depth + 1.6),
+      new THREE.PlaneGeometry(def.width, def.depth),
       mat(state === 'cleared' ? 0x8fd35f : 0x4e7d33),
     );
-    ground.rotation.set(-Math.PI / 2, 0, def.id.length * 0.03);
+    ground.rotation.set(-Math.PI / 2, 0, 0);
     ground.position.set(def.center.x, 0.014, def.center.z);
     ground.receiveShadow = true;
     group.add(ground);
@@ -2462,16 +2640,25 @@ export class Game {
       return seed / 2147483648;
     };
     const placed: { x: number; z: number }[] = [{ x: def.gate.x, z: def.gate.z }];
+    // Obstacles/creatures stay inside the lot with a 2.1-unit edge margin
+    // (tree canopies included) and well clear of the gate entrance.
+    const margin = 2.1;
     const scatter = (): { x: number; z: number } => {
-      for (let tries = 0; tries < 40; tries++) {
-        const x = minX + 1.5 + rand() * (def.width - 3);
-        const z = minZ + 1.5 + rand() * (def.depth - 3);
-        if (placed.every((p) => Math.hypot(p.x - x, p.z - z) > 2.3)) {
+      for (let tries = 0; tries < 60; tries++) {
+        const x = minX + margin + rand() * (def.width - margin * 2);
+        const z = minZ + margin + rand() * (def.depth - margin * 2);
+        if (
+          Math.hypot(def.gate.x - x, def.gate.z - z) > 3.2 &&
+          placed.every((p) => Math.hypot(p.x - x, p.z - z) > 2.3)
+        ) {
           placed.push({ x, z });
           return { x, z };
         }
       }
-      const fallback = { x: def.center.x + (rand() - 0.5) * 4, z: def.center.z + (rand() - 0.5) * 4 };
+      const fallback = {
+        x: Math.min(maxX - margin, Math.max(minX + margin, def.center.x + (rand() - 0.5) * 4)),
+        z: Math.min(maxZ - margin, Math.max(minZ + margin, def.center.z + (rand() - 0.5) * 4)),
+      };
       placed.push(fallback);
       return fallback;
     };
@@ -2693,7 +2880,7 @@ export class Game {
       this.carrying = { wheat: 0, egg: 0, apple: 0, milk: 0, pumpkin: 0 };
       this.carryingOrder = [];
       this.rebuildStack();
-      pos.set(4.2, 0, -8.6);
+      pos.set(LAYOUT.barn.x, 0, LAYOUT.barn.z + 3.4);
       this.playerVelocity.set(0, 0, 0);
       this.knockback.set(0, 0, 0);
       this.playerHp = COMBAT.playerMaxHp;
@@ -2785,8 +2972,8 @@ export class Game {
           if (creature.wanderTimerMs <= 0) {
             creature.wanderTimerMs = 2200 + Math.random() * 2200;
             creature.wanderTarget = {
-              x: lot.def.center.x + (Math.random() - 0.5) * (lot.def.width - 3),
-              z: lot.def.center.z + (Math.random() - 0.5) * (lot.def.depth - 3),
+              x: lot.def.center.x + (Math.random() - 0.5) * (lot.def.width - 4.2),
+              z: lot.def.center.z + (Math.random() - 0.5) * (lot.def.depth - 4.2),
             };
           }
           const dx = creature.wanderTarget.x - cpos.x;
@@ -2801,6 +2988,15 @@ export class Game {
         if (speed > 0) {
           cpos.x += moveX * speed * deltaSec;
           cpos.z += moveZ * speed * deltaSec;
+          // Creatures stay inside their own lot, even while chasing.
+          cpos.x = Math.min(
+            lot.def.center.x + lot.def.width / 2 - 0.9,
+            Math.max(lot.def.center.x - lot.def.width / 2 + 0.9, cpos.x),
+          );
+          cpos.z = Math.min(
+            lot.def.center.z + lot.def.depth / 2 - 0.9,
+            Math.max(lot.def.center.z - lot.def.depth / 2 + 0.9, cpos.z),
+          );
           creature.phase += deltaSec * (speed > 1 ? 11 : 6);
           cpos.y = Math.abs(Math.sin(creature.phase)) * 0.09;
           const targetRot = Math.atan2(moveX, moveZ);
@@ -2982,7 +3178,7 @@ export class Game {
     const pos = this.player.group.position;
     if (!step) return { x: pos.x, z: pos.z };
     switch (step.target) {
-      case 'wheat': return { x: -3.6, z: -8.5 };
+      case 'wheat': return { x: -19.5, z: -9 };
       case 'truck': return { x: LAYOUT.sellZone.x, z: LAYOUT.sellZone.z };
       case 'cashPad': return { x: LAYOUT.cashPad.x, z: LAYOUT.cashPad.z };
       case 'stall': return { x: LAYOUT.stall.x - 1.5, z: LAYOUT.stall.z };

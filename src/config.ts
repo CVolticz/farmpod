@@ -90,7 +90,9 @@ export interface LevelDef {
   title: string;
   unlockProduct?: ProductId;
   unlockLabel: string;
-  /** Playable farm boundary at this level — the fence moves out to match. */
+  /** Overall farm extent at this level (yard + fields unlocked so far).
+   *  The yard fence itself is fixed; fields attach outside it and open
+   *  at their unlock level — see FIELDS in Game.ts. */
   bounds: FarmBounds;
 }
 
@@ -105,39 +107,39 @@ export const LEVELS: LevelDef[] = [
     title: 'Starter Farm',
     unlockProduct: 'wheat',
     unlockLabel: '🌾 Wheat field',
-    bounds: { minX: -11, maxX: 11, minZ: -16, maxZ: 17 },
+    bounds: { minX: -24, maxX: 14, minZ: -18, maxZ: 18 }, // yard + wheat field (west)
   },
   {
     level: 2,
     xpRequired: 60,
     title: 'Chicken Keeper',
     unlockProduct: 'egg',
-    unlockLabel: '🥚 Chicken coop & eggs',
-    bounds: { minX: -11, maxX: 12, minZ: -17, maxZ: 17 },
+    unlockLabel: '🥚 Chicken coop field (east gate)',
+    bounds: { minX: -24, maxX: 23, minZ: -18, maxZ: 18 }, // + coop field (east)
   },
   {
     level: 3,
     xpRequired: 170,
     title: 'Orchard Grower',
     unlockProduct: 'apple',
-    unlockLabel: '🍎 Apple orchard (west plot)',
-    bounds: { minX: -18, maxX: 12, minZ: -17, maxZ: 17 },
+    unlockLabel: '🍎 Apple orchard field (west gate)',
+    bounds: { minX: -24, maxX: 23, minZ: -18, maxZ: 18 }, // + orchard field (west)
   },
   {
     level: 4,
     xpRequired: 340,
     title: 'Dairy Farmer',
     unlockProduct: 'milk',
-    unlockLabel: '🥛 Cow pasture & milk (southwest plot)',
-    bounds: { minX: -18, maxX: 12, minZ: -17, maxZ: 19 },
+    unlockLabel: '🥛 Cow pasture field (south gate)',
+    bounds: { minX: -24, maxX: 23, minZ: -18, maxZ: 29 }, // + pasture field (south)
   },
   {
     level: 5,
     xpRequired: 580,
     title: 'Harvest Master',
     unlockProduct: 'pumpkin',
-    unlockLabel: '🎃 Pumpkin patch (south plot)',
-    bounds: { minX: -18, maxX: 12, minZ: -17, maxZ: 24.5 },
+    unlockLabel: '🎃 Pumpkin patch field (south gate)',
+    bounds: { minX: -24, maxX: 23, minZ: -18, maxZ: 29 }, // + pumpkin field (south)
   },
 ];
 
@@ -236,11 +238,11 @@ export const DROP_AREA_CAPACITY = 100;
 
 export const TUNING = {
   player: {
-    baseSpeed: 5.2, // world units / sec
+    baseSpeed: 5.7, // world units / sec (roomier farm, longer lanes)
     speedPerBootsLevel: 0.12,
     baseCapacity: 10,
     capacityPerBackpackLevel: 6,
-    radius: 0.42,
+    radius: 0.34, // forgiving footprint — slides past props instead of snagging
   },
   wheat: {
     /** Harvest swath radius around the player. */
@@ -383,10 +385,10 @@ export const FOREST_LOTS: ForestLotDef[] = [
     id: 'east-woods',
     name: 'East Woods',
     price: 150,
-    center: { x: 17.5, z: -5 },
-    width: 10,
-    depth: 13,
-    gate: { x: 12.3, z: -5 },
+    center: { x: 23, z: 4 },
+    width: 13,
+    depth: 16,
+    gate: { x: 16.5, z: 1.5 },
     trees: 5, rocks: 2, ironRocks: 0, branches: 3,
     creatures: [{ type: 'boar', count: 1 }],
     toughness: 1,
@@ -396,10 +398,10 @@ export const FOREST_LOTS: ForestLotDef[] = [
     id: 'north-pines',
     name: 'North Pines',
     price: 600,
-    center: { x: 9, z: -23.5 },
-    width: 14,
+    center: { x: 9, z: -27 },
+    width: 16,
     depth: 11,
-    gate: { x: 9, z: -17.8 },
+    gate: { x: 9, z: -21.5 },
     trees: 8, rocks: 4, ironRocks: 2, branches: 4,
     creatures: [{ type: 'boar', count: 2 }, { type: 'wolf', count: 1 }],
     toughness: 1.5,
@@ -409,10 +411,10 @@ export const FOREST_LOTS: ForestLotDef[] = [
     id: 'wolf-hollow',
     name: 'Wolf Hollow',
     price: 1500,
-    center: { x: -12, z: -24 },
-    width: 15,
+    center: { x: -10, z: -27.5 },
+    width: 17,
     depth: 12,
-    gate: { x: -12, z: -17.8 },
+    gate: { x: -10, z: -21.5 },
     trees: 10, rocks: 6, ironRocks: 4, branches: 5,
     creatures: [{ type: 'wolf', count: 3 }, { type: 'boar', count: 2 }],
     toughness: 2.2,
@@ -442,7 +444,7 @@ export interface TutorialStep {
 
 export const TUTORIAL_STEPS: TutorialStep[] = [
   { id: 'move', text: '👆 Drag the joystick to move around', target: 'player' },
-  { id: 'harvest', text: '🌾 Run through the wheat to harvest bales', target: 'wheat' },
+  { id: 'harvest', text: '🌾 Head through the west gate and run through the wheat field', target: 'wheat' },
   { id: 'fill', text: '🎒 Fill your stack — carry at least 5 goods', target: 'wheat' },
   { id: 'sell', text: '🧺 Stand in the white ring to unload at the containers — each bin holds 100 units, no customer needed', target: 'truck' },
   { id: 'cash', text: '💰 Walk over the cash pile to collect your money', target: 'cashPad' },

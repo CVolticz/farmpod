@@ -14,7 +14,7 @@ external art or audio assets. Progress saves to `localStorage`.
   and steers the farmer (WASD / arrow keys work on desktop). Left-handed?
   Open **⚙️ Settings** and switch **Joystick side** to **Left**; the choice
   applies immediately and is saved.
-- **Run through the wheat** to harvest it. Bales stack on your back; the
+- **Run through the wheat field** (through the yard's west gate) to harvest it. Bales stack on your back; the
   cleared swath regrows over time.
 - **Stand in the white ring** to unload at the market containers — one
   designated container per product in an angled row (🌾 wheat bin, 🥚 egg
@@ -31,17 +31,22 @@ external art or audio assets. Progress saves to `localStorage`.
 - Spend cash in **⬆ Upgrades**: taller stack, faster boots, wider harvester,
   and better prices.
 - **Level up** by selling (+2 XP per item, +12 XP per completed order).
-  Each level moves the fence out and unlocks a new product/plot:
+  Each level opens a new producer field outside the yard fence:
 
   | Level | XP | Unlock |
   | --- | --- | --- |
   | 1 | 0 | 🌾 Wheat field |
-  | 2 | 60 | 🥚 Chicken coop & eggs |
-  | 3 | 170 | 🍎 Apple orchard (west plot) |
-  | 4 | 340 | 🥛 Cow pasture & milk (southwest plot) |
-  | 5 | 580 | 🎃 Pumpkin patch (south plot) |
+  | 2 | 60 | 🥚 Chicken coop field (east gate) |
+  | 3 | 170 | 🍎 Apple orchard field (west gate) |
+  | 4 | 340 | 🥛 Cow pasture field (south gate) |
+  | 5 | 580 | 🎃 Pumpkin patch field (south gate) |
 
-  Locked plots are fenced with a "Lv N" sign until you reach that level.
+  The barn, forge, market containers, cash pad and customer queue live in a
+  roomy central **yard** inside the perimeter fence. Producer **fields attach
+  outside the fence** (wheat west from the start; coop, orchard, pasture and
+  pumpkin fields as you level), each with its own fence and entrance gate —
+  locked fields are shaded with a "Lv N" sign until you reach that level,
+  and each field's obstacles stay inside its own fence.
 - Watch the **🎒 FULL** indicator: if your backpack is full of goods nobody
   in line wants, there's no cash to collect, and you can't afford a bigger
   stack, the run ends — restart fresh from the Game Over screen.
@@ -51,7 +56,7 @@ external art or audio assets. Progress saves to `localStorage`.
 - New players get a **step-by-step quest guide** (banner + bouncing arrow on
   the target, Skip button) covering moving, harvesting, selling, upgrades,
   leveling, forest lots and crafting.
-- **🌲 Forest lots** sit behind fenced gates around the farm (East Woods
+- **🌲 Forest lots** sit beyond the fields behind fenced gates (East Woods
   $150, North Pines $600, Wolf Hollow $1,500). Stand on the gold pad at a
   gate to buy it open, then clear it: chop trees, mine rocks (some hold
   iron), clear branches, and fight boars/wolves — you swing automatically
