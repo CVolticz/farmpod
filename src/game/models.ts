@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ProductId } from '../config';
+import type { PlaceableId, ProductId } from '../config';
 
 /**
  * Chunky low-poly models built from primitives — no external assets.
@@ -227,12 +227,17 @@ export const ITEM_STACK_HEIGHTS: Record<ProductId, number> = {
   apple: 0.56,
   milk: 0.74,
   pumpkin: 0.62,
+  corn: 0.52,
+  berry: 0.5,
+  honey: 0.58,
+  flower: 0.66,
 };
 
 /**
  * A sellable good, origin at center. Every product has its own silhouette
  * and container so a mixed stack/drop reads at a glance:
- * golden hay bale, egg tray, apple basket, milk can, ribbed pumpkin.
+ * golden hay bale, egg tray, apple basket, milk can, ribbed pumpkin,
+ * corn cob bundle, berry basket, honey jar, flower bouquet.
  */
 export function createItem(product: ProductId): THREE.Group {
   const group = new THREE.Group();
@@ -280,6 +285,49 @@ export function createItem(product: ProductId): THREE.Group {
         ry: Math.PI / 2,
         metallic: true,
       }));
+    }
+  } else if (product === 'corn') {
+    // Bundle of three yellow corn cobs with green husks.
+    for (const [x, z, tilt] of [[-0.2, -0.08, -0.22], [0.02, 0.14, 0.05], [0.24, -0.1, 0.24]] as const) {
+      group.add(part(ITEM_GEO.cylinder, 0xffd43b, x, 0.02, z, 0.13, 0.62, 0.13, { rz: tilt, cast: x === 0.02 }));
+      group.add(part(ITEM_GEO.sphere, 0xffe066, x - Math.sin(tilt) * 0.3, 0.34, z, 0.12, 0.14, 0.12));
+      group.add(part(ITEM_GEO.sphere, 0x43a047, x + 0.1, -0.24, z + 0.05, 0.16, 0.2, 0.07, { rz: -0.7 }));
+      group.add(part(ITEM_GEO.sphere, 0x66bb3a, x - 0.1, -0.24, z - 0.04, 0.16, 0.2, 0.07, { rz: 0.7 }));
+    }
+    group.add(part(ITEM_GEO.torus, 0xb97a1e, 0.02, -0.16, 0, 0.34, 0.3, 0.34, { rx: Math.PI / 2 }));
+  } else if (product === 'berry') {
+    // Small punnet of blueberries with leaves.
+    group.add(part(ITEM_GEO.tapered, 0xd7b98a, 0, -0.16, 0, 0.4, 0.32, 0.4, { cast: true }));
+    group.add(part(ITEM_GEO.torus, 0xb08954, 0, 0.0, 0, 0.34, 0.34, 0.34, { rx: Math.PI / 2 }));
+    for (const [x, z, y] of [
+      [-0.18, -0.12, 0.1], [0.16, -0.14, 0.1], [-0.14, 0.16, 0.1], [0.18, 0.14, 0.1],
+      [0, 0, 0.2], [-0.08, -0.02, 0.22], [0.1, 0.05, 0.22],
+    ] as const) {
+      group.add(part(ITEM_GEO.sphere, 0x3f51b5, x, y, z, 0.13, 0.12, 0.13));
+      group.add(part(ITEM_GEO.sphere, 0x7986cb, x + 0.04, y + 0.07, z + 0.05, 0.045, 0.04, 0.045));
+    }
+    group.add(part(ITEM_GEO.sphere, 0x43a047, 0.22, 0.24, -0.1, 0.15, 0.05, 0.08, { rz: -0.5 }));
+  } else if (product === 'honey') {
+    // Amber honey jar with a wooden dipper.
+    group.add(part(ITEM_GEO.cylinder, 0xf9a825, 0, -0.12, 0, 0.3, 0.52, 0.3, { cast: true }));
+    group.add(part(ITEM_GEO.cylinder, 0xffca28, 0, 0.08, 0, 0.31, 0.14, 0.31));
+    group.add(part(ITEM_GEO.cylinder, 0x8a5a2b, 0, 0.22, 0, 0.24, 0.1, 0.24));
+    group.add(part(ITEM_GEO.cylinder, 0xa9743f, 0.16, 0.42, 0, 0.035, 0.5, 0.035, { rz: -0.5 }));
+    for (const [y, r] of [[0.34, 0.11], [0.46, 0.13], [0.58, 0.1]] as const) {
+      group.add(part(ITEM_GEO.cylinder, 0xc98d4b, 0.16 - (y - 0.42) * 0.5, y, 0, r, 0.07, r, { rz: -0.5 }));
+    }
+    group.add(part(ITEM_GEO.box, 0xfff3d6, 0, -0.12, 0.29, 0.34, 0.24, 0.03));
+  } else if (product === 'flower') {
+    // Wrapped bouquet: paper cone, stems, sunflower + pink blooms.
+    group.add(part(ITEM_GEO.tapered, 0xf8bbd0, 0, -0.22, 0, 0.3, 0.5, 0.3, { cast: true }));
+    group.add(part(ITEM_GEO.torus, 0xec407a, 0, -0.08, 0, 0.26, 0.26, 0.26, { rx: Math.PI / 2 }));
+    for (const [x, z, color, r] of [
+      [0, 0.05, 0xffd43b, 0.19], [-0.24, -0.05, 0xec407a, 0.14], [0.24, -0.04, 0xab47bc, 0.14],
+      [-0.12, 0.16, 0xff7043, 0.12], [0.13, 0.17, 0xef5350, 0.12],
+    ] as const) {
+      group.add(part(ITEM_GEO.cylinder, 0x43a047, x * 0.5, 0.08, z * 0.5, 0.03, 0.42, 0.03, { rz: -x * 0.9 }));
+      group.add(part(ITEM_GEO.sphere, color, x, 0.34, z, r, r * 0.75, r));
+      group.add(part(ITEM_GEO.sphere, 0x6d421c, x, 0.4, z + 0.05, r * 0.45, r * 0.35, r * 0.45));
     }
   } else {
     // Orange ribbed pumpkin with a curved stem and leaf.
@@ -612,6 +660,52 @@ export function createProductContainer(product: ProductId): THREE.Group {
       }
     }
     group.add(box(1.4, 0.08, 1.4, 0xb0bec5, 0, 0.3, 0));
+  } else if (product === 'corn') {
+    // Corn crib: slatted bin with yellow trim.
+    for (const sx of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        group.add(box(0.1, 0.16, 1.45, i === 2 ? 0xffd43b : wood, 0.72 * sx, 0.42 + i * 0.3, 0));
+        group.add(box(1.45, 0.16, 0.1, i === 2 ? 0xffd43b : wood, 0, 0.42 + i * 0.3, 0.72 * sx));
+      }
+      group.add(box(0.14, 1.05, 0.14, 0x43a047, 0.72 * sx, 0.62, 0.72));
+      group.add(box(0.14, 1.05, 0.14, 0x43a047, 0.72 * sx, 0.62, -0.72));
+    }
+  } else if (product === 'berry') {
+    // Berry punnet stack with indigo corner posts.
+    for (let i = 0; i < 3; i++) {
+      const y = 0.42 + i * 0.3;
+      for (const sx of [-1, 1]) {
+        group.add(box(0.1, 0.18, 1.45, 0xd7b98a, 0.72 * sx, y, 0));
+        group.add(box(1.45, 0.18, 0.1, 0xd7b98a, 0, y, 0.72 * sx));
+      }
+    }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      group.add(box(0.16, 1.1, 0.16, 0x3f51b5, 0.72 * sx, 0.66, 0.72 * sz));
+    }
+  } else if (product === 'honey') {
+    // Honey jar rack: amber rails on dark posts.
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      group.add(box(0.12, 1.05, 0.12, 0x6d421c, 0.68 * sx, 0.64, 0.68 * sz));
+    }
+    for (const y of [0.42, 0.78, 1.12]) {
+      for (const sx of [-1, 1]) {
+        group.add(box(0.08, 0.1, 1.42, y === 0.78 ? 0xffca28 : 0xf9a825, 0.68 * sx, y, 0));
+        group.add(box(1.42, 0.1, 0.08, y === 0.78 ? 0xffca28 : 0xf9a825, 0, y, 0.68 * sx));
+      }
+    }
+    group.add(box(1.4, 0.08, 1.4, 0xffe082, 0, 0.3, 0));
+  } else if (product === 'flower') {
+    // Flower stand: pink-trimmed slatted crate.
+    for (let i = 0; i < 3; i++) {
+      const y = 0.42 + i * 0.3;
+      for (const sx of [-1, 1]) {
+        group.add(box(0.1, 0.18, 1.45, i === 2 ? 0xec407a : wood, 0.72 * sx, y, 0));
+        group.add(box(1.45, 0.18, 0.1, i === 2 ? 0xec407a : wood, 0, y, 0.72 * sx));
+      }
+    }
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      group.add(box(0.16, 1.1, 0.16, 0x43a047, 0.72 * sx, 0.66, 0.72 * sz));
+    }
   } else {
     // Pumpkin pile: low ring fence with orange trim on a pallet.
     for (let i = 0; i < 8; i++) {
@@ -883,4 +977,179 @@ export function createGate(): THREE.Group {
   door.add(box(1.95, 0.16, 0.12, 0x7a4a21, 1.0, 0.3, 0.06));
   gate.add(door);
   return gate;
+}
+
+/* ---------------- Field props for the newer extension fields ---------------- */
+
+/** Corn stalk with cobs, for the cornfield. */
+export function createCornStalk(): THREE.Group {
+  const stalk = new THREE.Group();
+  stalk.add(mesh(new THREE.CylinderGeometry(0.05, 0.07, 2.1, 7), 0x43a047, 0, 1.05, 0));
+  for (const [y, rz] of [[0.7, 0.9], [1.15, -0.9], [1.55, 0.7]] as const) {
+    const leaf = ball(0.42, 0x66bb3a, Math.sin(rz) * 0.35, y, 0);
+    leaf.scale.set(1.3, 0.22, 0.45);
+    leaf.rotation.z = rz;
+    stalk.add(leaf);
+  }
+  for (const sx of [-1, 1]) {
+    const cob = mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.55, 9), 0xffd43b, 0.2 * sx, 1.35, 0.08);
+    cob.rotation.z = -0.5 * sx;
+    stalk.add(cob);
+  }
+  const tassel = mesh(new THREE.ConeGeometry(0.16, 0.5, 8), 0xe8c48a, 0, 2.3, 0);
+  stalk.add(tassel);
+  return stalk;
+}
+
+/** Berry bush dotted with blueberries. */
+export function createBerryBush(): THREE.Group {
+  const bush = new THREE.Group();
+  bush.add(mesh(new THREE.CylinderGeometry(0.09, 0.13, 0.5, 8), 0x6d421c, 0, 0.25, 0));
+  bush.add(ball(0.72, 0x2e8b3a, 0, 0.95, 0));
+  bush.add(ball(0.52, 0x37a047, -0.5, 0.75, 0.25));
+  bush.add(ball(0.52, 0x43b455, 0.5, 0.8, -0.2));
+  for (const [x, y, z] of [
+    [-0.55, 1.15, 0.45], [0.3, 1.4, 0.4], [0.65, 0.95, 0.3], [-0.2, 0.8, 0.65],
+    [0.05, 1.55, -0.1], [-0.7, 0.7, -0.2], [0.45, 1.2, -0.45],
+  ] as const) {
+    bush.add(ball(0.11, 0x3f51b5, x, y, z));
+  }
+  return bush;
+}
+
+/** Stacked beehive boxes (meadow prop and placeable share the model). */
+export function createBeehive(): THREE.Group {
+  const hive = new THREE.Group();
+  hive.add(box(1.05, 0.16, 1.05, 0x8a5a2b, 0, 0.1, 0));
+  for (let i = 0; i < 3; i++) {
+    hive.add(box(0.92, 0.34, 0.92, i % 2 ? 0xffca28 : 0xffd54f, 0, 0.36 + i * 0.36, 0));
+    hive.add(box(0.96, 0.07, 0.96, 0xf9a825, 0, 0.53 + i * 0.36, 0));
+  }
+  const roof = prismRoof(1.15, 0.42, 1.15, 0xc94f38);
+  roof.position.y = 1.42;
+  hive.add(roof);
+  hive.add(box(0.4, 0.12, 0.06, 0x4e342e, 0, 0.3, 0.48));
+  for (const [x, y, z] of [[0.65, 1.15, 0.35], [-0.6, 1.45, 0.2], [0.25, 1.75, -0.4]] as const) {
+    hive.add(ball(0.09, 0xffd43b, x, y, z));
+    hive.add(ball(0.055, 0x263238, x, y, z + 0.02));
+  }
+  return hive;
+}
+
+/** Flower bed clump: green mound with bright blooms. */
+export function createFlowerClump(color: number): THREE.Group {
+  const clump = new THREE.Group();
+  const mound = ball(0.62, 0x43a047, 0, 0.28, 0);
+  mound.scale.set(1.25, 0.55, 1);
+  clump.add(mound);
+  for (const [x, z] of [[-0.45, 0.2], [0, -0.25], [0.45, 0.15], [-0.2, -0.4], [0.25, 0.42], [0, 0.1]] as const) {
+    clump.add(mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.55, 6), 0x2e8b3a, x, 0.55, z));
+    clump.add(ball(0.17, color, x, 0.9, z));
+    clump.add(ball(0.08, 0x6d421c, x, 0.98, z + 0.06));
+  }
+  return clump;
+}
+
+/* ---------------- Placeable upgrade items (cleared lots) ---------------- */
+
+/**
+ * Buyable structure placed on a pad in a cleared forest lot.
+ * Windmill blades carry userData.spin so Game.ts can rotate them.
+ */
+export function createPlaceable(id: PlaceableId): THREE.Group {
+  const g = new THREE.Group();
+  g.userData.placeable = id;
+  if (id === 'sprinkler') {
+    g.add(mesh(new THREE.CylinderGeometry(0.09, 0.12, 1.15, 9), 0x90a4ae, 0, 0.58, 0));
+    g.add(mesh(new THREE.CylinderGeometry(0.34, 0.42, 0.22, 12), 0x546e7a, 0, 0.11, 0));
+    g.add(ball(0.17, 0x42a5f5, 0, 1.28, 0));
+    for (let i = 0; i < 4; i++) {
+      const angle = (i / 4) * Math.PI * 2 + 0.4;
+      const arm = box(0.85, 0.07, 0.07, 0x78909c, Math.cos(angle) * 0.42, 1.22, Math.sin(angle) * 0.42);
+      arm.rotation.y = -angle;
+      g.add(arm);
+      for (let d = 0; d < 3; d++) {
+        const dist = 0.75 + d * 0.42;
+        g.add(ball(0.075 - d * 0.015, 0x64b5f6,
+          Math.cos(angle) * dist, 1.35 + d * 0.22 - d * d * 0.16, Math.sin(angle) * dist));
+      }
+    }
+  } else if (id === 'scarecrow') {
+    g.add(mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.5, 8), 0x7a4a21, 0, 1.25, 0));
+    const arms = box(2.0, 0.11, 0.11, 0x7a4a21, 0, 1.95, 0);
+    arms.rotation.z = 0.08;
+    g.add(arms);
+    g.add(box(0.72, 0.95, 0.34, 0x42a5f5, 0, 1.62, 0)); // shirt
+    g.add(box(0.58, 0.62, 0.3, 0x5d4037, 0, 0.92, 0)); // trousers
+    for (const sx of [-1, 1]) {
+      g.add(ball(0.16, 0xf2c14e, 1.02 * sx, 1.98, 0)); // straw hands
+      g.add(ball(0.14, 0xf2c14e, 0.18 * sx, 0.52, 0)); // straw feet
+    }
+    g.add(ball(0.36, 0xf7d774, 0, 2.48, 0)); // head
+    g.add(ball(0.05, 0x263238, -0.12, 2.54, 0.32));
+    g.add(ball(0.05, 0x263238, 0.12, 2.54, 0.32));
+    const brim = mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.07, 16), 0xf6c453, 0, 2.76, 0);
+    brim.rotation.z = 0.14;
+    g.add(brim);
+    g.add(ball(0.32, 0xffd166, 0.04, 2.84, 0));
+  } else if (id === 'greenhouse') {
+    g.add(box(2.1, 0.22, 1.7, 0x8a5a2b, 0, 0.11, 0));
+    const glass = new THREE.Mesh(
+      new THREE.BoxGeometry(1.95, 1.25, 1.55),
+      new THREE.MeshStandardMaterial({
+        color: 0xb3e5fc, transparent: true, opacity: 0.42, roughness: 0.25, flatShading: true,
+      }),
+    );
+    glass.position.y = 0.85;
+    glass.castShadow = true;
+    g.add(glass);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      g.add(box(0.1, 1.35, 0.1, 0x43a047, 0.98 * sx, 0.85, 0.78 * sz));
+    }
+    const roof = prismRoof(2.15, 0.62, 1.75, 0x81d4fa);
+    roof.position.y = 1.48;
+    g.add(roof);
+    for (const x of [-0.55, 0, 0.55]) {
+      g.add(ball(0.3, 0x43b455, x, 0.55, 0));
+      g.add(ball(0.11, 0xe53935, x + 0.16, 0.78, 0.18));
+    }
+  } else if (id === 'storageShed') {
+    g.add(box(1.9, 1.55, 1.6, 0xa9743f, 0, 0.78, 0));
+    const roof = prismRoof(2.25, 0.75, 1.95, 0x6d4c41);
+    roof.position.y = 1.55;
+    g.add(roof);
+    g.add(box(0.85, 1.25, 0.1, 0x7c5225, 0, 0.66, 0.82));
+    g.add(ball(0.06, 0xffd43b, 0.3, 0.68, 0.9));
+    g.add(box(0.55, 0.55, 0.08, 0xfff8ec, -0.58, 1.12, 0.82));
+    g.add(box(0.42, 0.42, 0.09, 0x7ec8e3, -0.58, 1.12, 0.83));
+    const crate = createCrate('apple');
+    crate.position.set(1.25, 0, 0.55);
+    crate.scale.setScalar(0.8);
+    g.add(crate);
+  } else if (id === 'windmill') {
+    const tower = mesh(new THREE.CylinderGeometry(0.42, 0.72, 3.1, 10), 0xf7f3e8, 0, 1.55, 0);
+    g.add(tower);
+    g.add(box(0.55, 0.95, 0.1, 0x7c5225, 0, 0.5, 0.62));
+    const cap = mesh(new THREE.ConeGeometry(0.62, 0.8, 10), 0xc94f38, 0, 3.45, 0);
+    g.add(cap);
+    const blades = new THREE.Group();
+    blades.name = 'windmill-blades';
+    blades.userData.spin = true;
+    blades.position.set(0, 3.15, 0.62);
+    for (let i = 0; i < 4; i++) {
+      const blade = box(0.34, 1.55, 0.06, 0xfff3d6, 0, 0.85, 0);
+      const holder = new THREE.Group();
+      holder.rotation.z = (i / 4) * Math.PI * 2 + 0.4;
+      holder.add(blade);
+      blades.add(holder);
+    }
+    blades.add(ball(0.17, 0x8a5a2b, 0, 0, 0.05));
+    g.add(blades);
+  } else {
+    // beehive
+    const hive = createBeehive();
+    hive.scale.setScalar(1.25);
+    g.add(hive);
+  }
+  return g;
 }

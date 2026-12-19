@@ -17,8 +17,10 @@ external art or audio assets. Progress saves to `localStorage`.
 - **Run through the wheat field** (through the yard's west gate) to harvest it. Bales stack on your back; the
   cleared swath regrows over time.
 - **Stand in the white ring** to unload at the market containers — one
-  designated container per product in an angled row (🌾 wheat bin, 🥚 egg
-  crates, 🍎 apple crate, 🥛 milk rack, 🎃 pumpkin pile; a container's
+  designated container per product in two angled rows (east: 🌾 wheat bin,
+  🥚 egg crates, 🍎 apple crate, 🥛 milk rack, 🎃 pumpkin pile; west:
+  🌽 corn crib, 🫐 berry crates, 🍯 honey rack, 🌻 flower stand — unload
+  in either white ring; a container's
   price tag clears once you buy its field). Unloading is unconditional: each good flies to its own
   container in parallel batches whether or not a customer wants it yet,
   and stock visibly piles up under an icon + count label. Each container
@@ -29,7 +31,14 @@ external art or audio assets. Progress saves to `localStorage`.
 - When an order is done, payment appears as a **cash pile on the green pad** —
   walk over it to collect.
 - Spend cash in **⬆ Upgrades**: taller stack, faster boots, wider harvester,
-  and better prices.
+  and better prices. The panel also has **🌻 Placeables** — items you buy
+  and place on glowing pads in **cleared forest lots** (3 pads per lot):
+  💦 Sprinkler (+producer/wheat regrowth speed), 🧑‍🌾 Scarecrow (+sell
+  prices), 🐝 Beehive (passive honey stock, or small income before the
+  meadow), 📦 Storage Shed (+container capacity), 🪴 Greenhouse
+  (+producer stockpile capacity), 🌬️ Windmill (+customer patience, faster
+  arrivals). Effects stack with caps; prices rise per item of the same
+  type. Pick an item in the panel, then walk to a pad and stand on it.
 - **Buy extension fields** with cash — fields are pay-to-access, never
   level-gated. Stand on the gold pad inside the yard by a field's gate to
   buy it open permanently (same hold-to-buy as forest lots):
@@ -41,6 +50,10 @@ external art or audio assets. Progress saves to `localStorage`.
   | 🍎 Apple orchard field | $400 | west |
   | 🥛 Cow pasture field | $900 | south |
   | 🎃 Pumpkin patch field | $1,800 | south |
+  | 🌽 Cornfield | $2,500 | west |
+  | 🫐 Berry patch field | $3,500 | east |
+  | 🍯 Beehive meadow field | $5,000 | north |
+  | 🌻 Flower garden field | $7,000 | south |
 
   Customers only order products from fields you own. **Level up** by
   selling (+2 XP per item, +12 XP per completed order) — levels grow
@@ -61,7 +74,8 @@ external art or audio assets. Progress saves to `localStorage`.
   and progress, but keeps your joystick side and mute settings.
 - New players get a **step-by-step quest guide** (banner + bouncing arrow on
   the target, Skip button) covering moving, harvesting, selling, upgrades,
-  buying your first field, forest lots and crafting.
+  buying your first field, forest lots, crafting, and expanding further
+  (corn/berry/honey/flower fields + placeables in cleared lots).
 - **🌲 Forest lots** sit beyond the fields behind fenced gates (East Woods
   $150, North Pines $600, Wolf Hollow $1,500). Stand on the gold pad at a
   gate to buy it open, then clear it: chop trees, mine rocks (some hold

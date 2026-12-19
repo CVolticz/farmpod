@@ -267,6 +267,12 @@ body {
   font-weight: 700;
 }
 
+.panel-section {
+  margin: 18px 2px 4px;
+  font-size: 17px;
+  color: #4e342e;
+}
+
 .upgrade-row {
   display: flex;
   align-items: center;

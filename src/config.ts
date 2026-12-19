@@ -4,7 +4,9 @@
  * This module is engine-agnostic (no Three.js imports).
  */
 
-export type ProductId = 'wheat' | 'egg' | 'apple' | 'milk' | 'pumpkin';
+export type ProductId =
+  | 'wheat' | 'egg' | 'apple' | 'milk' | 'pumpkin'
+  | 'corn' | 'berry' | 'honey' | 'flower';
 
 export interface ProductDef {
   id: ProductId;
@@ -84,6 +86,50 @@ export const PRODUCTS: Record<ProductId, ProductDef> = {
     fieldPrice: 1800,
     fieldName: 'Pumpkin patch field',
   },
+  corn: {
+    id: 'corn',
+    name: 'Corn',
+    icon: '🌽',
+    basePrice: 16,
+    pricePerUpgradeLevel: 4,
+    orderQty: [3, 5],
+    orderWeight: 16,
+    fieldPrice: 2500,
+    fieldName: 'Cornfield',
+  },
+  berry: {
+    id: 'berry',
+    name: 'Berries',
+    icon: '🫐',
+    basePrice: 22,
+    pricePerUpgradeLevel: 5,
+    orderQty: [2, 4],
+    orderWeight: 13,
+    fieldPrice: 3500,
+    fieldName: 'Berry patch field',
+  },
+  honey: {
+    id: 'honey',
+    name: 'Honey jars',
+    icon: '🍯',
+    basePrice: 34,
+    pricePerUpgradeLevel: 8,
+    orderQty: [1, 3],
+    orderWeight: 10,
+    fieldPrice: 5000,
+    fieldName: 'Beehive meadow field',
+  },
+  flower: {
+    id: 'flower',
+    name: 'Flower bouquets',
+    icon: '🌻',
+    basePrice: 40,
+    pricePerUpgradeLevel: 10,
+    orderQty: [1, 3],
+    orderWeight: 8,
+    fieldPrice: 7000,
+    fieldName: 'Flower garden field',
+  },
 };
 
 export interface LevelDef {
@@ -132,6 +178,30 @@ export const LEVELS: LevelDef[] = [
     xpRequired: 580,
     title: 'Harvest Master',
     unlockLabel: 'Customer demand grows — 🎃 pumpkin field is $1,800 at the south gate',
+  },
+  {
+    level: 6,
+    xpRequired: 900,
+    title: 'Corn Baron',
+    unlockLabel: 'Customer demand grows — 🌽 cornfield is $2,500 at the west gate',
+  },
+  {
+    level: 7,
+    xpRequired: 1300,
+    title: 'Berry Picker',
+    unlockLabel: 'Customer demand grows — 🫐 berry patch is $3,500 at the east gate',
+  },
+  {
+    level: 8,
+    xpRequired: 1800,
+    title: 'Beekeeper',
+    unlockLabel: 'Customer demand grows — 🍯 beehive meadow is $5,000 at the north gate',
+  },
+  {
+    level: 9,
+    xpRequired: 2400,
+    title: 'Flower Grower',
+    unlockLabel: 'Customer demand grows — 🌻 flower garden is $7,000 at the south gate',
   },
 ];
 
@@ -206,6 +276,114 @@ export const UPGRADES: UpgradeDef[] = [
     maxLevel: 12,
   },
 ];
+
+/* ---------------- Placeable upgrade items (cleared lots) ---------------- */
+
+export type PlaceableId =
+  | 'sprinkler' | 'scarecrow' | 'greenhouse' | 'storageShed' | 'windmill' | 'beehive';
+
+export interface PlaceableDef {
+  id: PlaceableId;
+  name: string;
+  icon: string;
+  /** Effect text shown in the upgrade panel. */
+  description: string;
+  baseCost: number;
+  /** Cost multiplier per item of this type already placed. */
+  costGrowth: number;
+}
+
+/**
+ * Buyable items placed on pads in CLEARED forest lots (2-3 pads per lot).
+ * Effects stack with caps — see the derived helpers below. Prices grow
+ * per item of the same type already placed.
+ */
+export const PLACEABLES: PlaceableDef[] = [
+  {
+    id: 'sprinkler',
+    name: 'Sprinkler',
+    icon: '💦',
+    description: '+25% producer & wheat regrowth speed (max +100%)',
+    baseCost: 600,
+    costGrowth: 1.6,
+  },
+  {
+    id: 'scarecrow',
+    name: 'Scarecrow',
+    icon: '🧑‍🌾',
+    description: '+10% sell prices (max +50%)',
+    baseCost: 800,
+    costGrowth: 1.6,
+  },
+  {
+    id: 'beehive',
+    name: 'Beehive',
+    icon: '🐝',
+    description: 'Makes honey stock if you own the meadow, else +$2 every 20s',
+    baseCost: 900,
+    costGrowth: 1.6,
+  },
+  {
+    id: 'storageShed',
+    name: 'Storage Shed',
+    icon: '📦',
+    description: '+50 capacity in every market container (max +200)',
+    baseCost: 1000,
+    costGrowth: 1.6,
+  },
+  {
+    id: 'greenhouse',
+    name: 'Greenhouse',
+    icon: '🪴',
+    description: '+50 producer stockpile capacity (max +200)',
+    baseCost: 1200,
+    costGrowth: 1.6,
+  },
+  {
+    id: 'windmill',
+    name: 'Windmill',
+    icon: '🌬️',
+    description: '+25% customer patience, customers arrive faster (max +100%)',
+    baseCost: 1500,
+    costGrowth: 1.6,
+  },
+];
+
+export function placeableCost(def: PlaceableDef, ownedCount: number): number {
+  return Math.round(def.baseCost * Math.pow(def.costGrowth, ownedCount));
+}
+
+/** Placed-item counts by type — input to every placeable effect helper. */
+export type PlaceableCounts = Record<PlaceableId, number>;
+
+export function emptyPlaceableCounts(): PlaceableCounts {
+  return { sprinkler: 0, scarecrow: 0, greenhouse: 0, storageShed: 0, windmill: 0, beehive: 0 };
+}
+
+/** Producer/wheat regrowth speed multiplier from sprinklers (cap 2x). */
+export function regrowthMultiplierFor(counts: PlaceableCounts): number {
+  return Math.min(2, 1 + 0.25 * counts.sprinkler);
+}
+
+/** Sell-price multiplier from scarecrows (cap +50%). */
+export function priceMultiplierFor(counts: PlaceableCounts): number {
+  return Math.min(1.5, 1 + 0.1 * counts.scarecrow);
+}
+
+/** Extra market-container capacity from storage sheds (cap +200). */
+export function containerCapacityBonusFor(counts: PlaceableCounts): number {
+  return Math.min(200, 50 * counts.storageShed);
+}
+
+/** Extra producer stockpile capacity from greenhouses (cap +200). */
+export function producerCapacityBonusFor(counts: PlaceableCounts): number {
+  return Math.min(200, 50 * counts.greenhouse);
+}
+
+/** Customer patience multiplier from windmills (cap 2x). */
+export function patienceMultiplierFor(counts: PlaceableCounts): number {
+  return Math.min(2, 1 + 0.25 * counts.windmill);
+}
 
 /**
  * Units a drop area can hold before it is full: producer stockpiles
@@ -368,10 +546,10 @@ export const FOREST_LOTS: ForestLotDef[] = [
     id: 'east-woods',
     name: 'East Woods',
     price: 150,
-    center: { x: 20.5, z: 4 }, // attaches to yard east fence (x=14)
+    center: { x: 20.5, z: 0 }, // attaches to yard east fence (x=14)
     width: 13,
-    depth: 16,
-    gate: { x: 14, z: 1.5 }, // gate in the shared yard fence
+    depth: 12,
+    gate: { x: 14, z: 0 }, // gate in the shared yard fence
     trees: 5, rocks: 2, ironRocks: 0, branches: 3,
     creatures: [{ type: 'boar', count: 1 }],
     toughness: 1,
@@ -381,10 +559,10 @@ export const FOREST_LOTS: ForestLotDef[] = [
     id: 'north-pines',
     name: 'North Pines',
     price: 600,
-    center: { x: 9, z: -23.5 }, // attaches to yard north fence (z=-18)
-    width: 16,
+    center: { x: 12, z: -23.5 }, // attaches to yard north fence (z=-18)
+    width: 14,
     depth: 11,
-    gate: { x: 9, z: -18 },
+    gate: { x: 12, z: -18 },
     trees: 8, rocks: 4, ironRocks: 2, branches: 4,
     creatures: [{ type: 'boar', count: 2 }, { type: 'wolf', count: 1 }],
     toughness: 1.5,
@@ -394,10 +572,10 @@ export const FOREST_LOTS: ForestLotDef[] = [
     id: 'wolf-hollow',
     name: 'Wolf Hollow',
     price: 1500,
-    center: { x: -10, z: -24 }, // attaches to yard north fence (z=-18)
-    width: 17,
+    center: { x: -13.5, z: -24 }, // attaches to yard north fence (z=-18)
+    width: 13,
     depth: 12,
-    gate: { x: -10, z: -18 },
+    gate: { x: -10.5, z: -18 },
     trees: 10, rocks: 6, ironRocks: 4, branches: 5,
     creatures: [{ type: 'wolf', count: 3 }, { type: 'boar', count: 2 }],
     toughness: 2.2,
@@ -422,7 +600,7 @@ export interface TutorialStep {
   id: string;
   text: string;
   /** World-space beacon target key resolved in Game.ts. */
-  target: 'player' | 'wheat' | 'truck' | 'cashPad' | 'stall' | 'coop' | 'forestGate' | 'forge';
+  target: 'player' | 'wheat' | 'truck' | 'cashPad' | 'stall' | 'coop' | 'forestGate' | 'forge' | 'corn';
 }
 
 export const TUTORIAL_STEPS: TutorialStep[] = [
@@ -435,4 +613,5 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
   { id: 'buyfield', text: '🥚 Save $150, then stand on the gold pad at the east gate to buy the chicken coop field', target: 'coop' },
   { id: 'forest', text: '🌲 Open the East Woods gate and chop some wood', target: 'forestGate' },
   { id: 'craft', text: '⚒️ Craft a better weapon at the forge', target: 'forge' },
+  { id: 'expand', text: '🌽 Keep expanding: buy the cornfield ($2,500 west), berry, honey and flower fields — and place upgrade items on pads in cleared forest lots', target: 'corn' },
 ];

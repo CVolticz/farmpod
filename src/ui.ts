@@ -1,9 +1,13 @@
 import {
+  PLACEABLES,
   PRODUCTS,
   RESOURCES,
   UPGRADES,
   WEAPONS,
+  placeableCost,
   upgradeCost,
+  type PlaceableCounts,
+  type PlaceableId,
   type ProductId,
   type ResourceId,
   type UpgradeId,
@@ -13,6 +17,8 @@ import type { JoystickSide, QualitySetting } from './save';
 
 export interface UiCallbacks {
   onBuy: (id: UpgradeId) => void;
+  /** Start (or cancel) placement; returns true if the panel should close. */
+  onBuyPlaceable: (id: PlaceableId) => boolean;
   onCraft: (id: WeaponId) => void;
   onRestart: () => void;
   onToggleMute: () => void;
@@ -47,6 +53,10 @@ export interface UiState {
   questText: string | null;
   questStep: number;
   questTotal: number;
+  placeableCounts: PlaceableCounts;
+  clearedLots: number;
+  freePads: number;
+  pendingPlacement: PlaceableId | null;
 }
 
 /**
@@ -93,6 +103,8 @@ export class GameUi {
   craftOpen = false;
   private panelMoney: HTMLElement;
   private rowsEl: HTMLElement;
+  private placeableRowsEl: HTMLElement;
+  private placeableNoteEl: HTMLElement;
   private statsEl: HTMLElement;
   private resetBtn: HTMLButtonElement;
   private resetArmed = false;
@@ -142,6 +154,9 @@ export class GameUi {
         </div>
         <p class="panel-sub">Game paused while you shop. Upgrades save automatically.</p>
         <div id="upgrade-rows"></div>
+        <h3 class="panel-section">🌻 Placeables — for cleared forest lots</h3>
+        <p class="panel-sub" id="placeable-note"></p>
+        <div id="placeable-rows"></div>
         <div class="panel-foot">
           <span id="stats"></span>
           <button class="reset-btn" id="reset-btn">Reset progress</button>
@@ -249,6 +264,8 @@ export class GameUi {
     this.levelBannerSub = get('level-banner-sub');
     this.panelMoney = get('panel-money');
     this.rowsEl = get('upgrade-rows');
+    this.placeableRowsEl = get('placeable-rows');
+    this.placeableNoteEl = get('placeable-note');
     this.statsEl = get('stats');
     this.resetBtn = get<HTMLButtonElement>('reset-btn');
 
@@ -460,10 +477,15 @@ export class GameUi {
           ? `${parts.join(' ')} · ${total}/${state.capacity}`
           : `🎒 0/${state.capacity}`) + dropArea;
 
-    const anyAffordable = UPGRADES.some((def) => {
-      const level = state.levels[def.id];
-      return level < def.maxLevel && state.money >= upgradeCost(def, level);
-    });
+    const anyAffordable =
+      UPGRADES.some((def) => {
+        const level = state.levels[def.id];
+        return level < def.maxLevel && state.money >= upgradeCost(def, level);
+      }) ||
+      (state.freePads > 0 &&
+        PLACEABLES.some(
+          (def) => state.money >= placeableCost(def, state.placeableCounts[def.id]),
+        ));
     this.upgradeBtn.classList.toggle('has-badge', anyAffordable && !this.panelOpen && !this.settingsOpen && !this.craftOpen);
     this.statsEl.textContent = `Customers served: ${state.customersServed}`;
 
@@ -529,6 +551,38 @@ export class GameUi {
       btn.addEventListener('click', () => this.callbacks.onBuy(def.id));
       row.appendChild(btn);
       this.rowsEl.appendChild(row);
+    }
+
+    this.placeableNoteEl.textContent =
+      state.clearedLots === 0
+        ? '🌲 Clear a forest lot to place items — each cleared lot has 3 placement pads.'
+        : state.freePads === 0
+          ? '🌻 All placement pads are full — clear another forest lot for more pads.'
+          : `Buy an item, then walk to a glowing pad in a cleared lot to place it (${state.freePads} free pad${state.freePads === 1 ? '' : 's'}).`;
+    this.placeableRowsEl.innerHTML = '';
+    for (const def of PLACEABLES) {
+      const owned = state.placeableCounts[def.id];
+      const cost = placeableCost(def, owned);
+      const pending = state.pendingPlacement === def.id;
+      const row = document.createElement('div');
+      row.className = 'upgrade-row';
+      row.innerHTML = `
+        <div class="upgrade-icon">${def.icon}</div>
+        <div class="upgrade-info">
+          <span class="upgrade-name">${def.name}</span>
+          <span class="upgrade-level">${owned > 0 ? `placed ×${owned}` : ''}</span>
+          <div class="upgrade-desc">${def.description}</div>
+        </div>
+      `;
+      const btn = document.createElement('button');
+      btn.className = 'buy-btn' + (pending ? ' maxed' : '');
+      btn.textContent = pending ? '✕ Cancel' : `$${cost}`;
+      btn.disabled = !pending && (state.freePads === 0 || state.money < cost);
+      btn.addEventListener('click', () => {
+        if (this.callbacks.onBuyPlaceable(def.id)) this.setPanel(false);
+      });
+      row.appendChild(btn);
+      this.placeableRowsEl.appendChild(row);
     }
   }
 }

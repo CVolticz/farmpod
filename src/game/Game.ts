@@ -3,13 +3,21 @@ import {
   COMBAT,
   CREATURES,
   DROP_AREA_CAPACITY,
+  PLACEABLES,
   RESOURCES,
   FOREST_LOTS,
   LEVELS,
   PRODUCTS,
   TUNING,
+  containerCapacityBonusFor,
+  emptyPlaceableCounts,
   levelDefFor,
   levelForXp,
+  patienceMultiplierFor,
+  placeableCost,
+  priceMultiplierFor,
+  producerCapacityBonusFor,
+  regrowthMultiplierFor,
   UPGRADES,
   TUTORIAL_STEPS,
   WEAPONS,
@@ -21,12 +29,15 @@ import {
   upgradeCost,
   type CreatureType,
   type ForestLotDef,
+  type PlaceableCounts,
+  type PlaceableId,
   type ProductId,
   type ResourceId,
   type UpgradeId,
   type WeaponId,
 } from '../config';
 import {
+  PADS_PER_LOT,
   clearSave,
   defaultSave,
   loadSave,
@@ -42,18 +53,23 @@ import {
   CUSTOMER_PALETTES,
   animatePerson,
   createBarn,
+  createBeehive,
+  createBerryBush,
   createBranchPile,
   createCashBundle,
   createChicken,
   createCreature,
   createCow,
   createCoop,
+  createCornStalk,
   createCrate,
   createFence,
+  createFlowerClump,
   createForge,
   createGate,
   createItem,
   createPerson,
+  createPlaceable,
   createProductContainer,
   createPine,
   createResourceItem,
@@ -97,45 +113,69 @@ interface FieldDef {
 const FIELDS: Record<ProductId, FieldDef> = {
   // West-north, open from the start.
   wheat: {
-    rect: { minX: -24, maxX: -14, minZ: -15, maxZ: -3 },
-    entrance: { x: -14, z: -9 },
+    rect: { minX: -24, maxX: -14, minZ: -16, maxZ: -6 },
+    entrance: { x: -14, z: -11 },
     pad: null,
   },
   // East-north, $150 at the east gate pad.
   egg: {
-    rect: { minX: 14, maxX: 23, minZ: -16, maxZ: -7 },
-    entrance: { x: 14, z: -11.5 },
-    pad: { x: 12.4, z: -11.5 },
+    rect: { minX: 14, maxX: 23, minZ: -16, maxZ: -8 },
+    entrance: { x: 14, z: -12 },
+    pad: { x: 12.4, z: -12 },
   },
-  // West-south, $400 at the west gate pad.
+  // West, $400 at the west gate pad.
   apple: {
-    rect: { minX: -24, maxX: -14, minZ: 1, maxZ: 13 },
-    entrance: { x: -14, z: 7 },
-    pad: { x: -12.4, z: 7 },
+    rect: { minX: -24, maxX: -14, minZ: -4, maxZ: 6 },
+    entrance: { x: -14, z: 1 },
+    pad: { x: -12.4, z: 1 },
   },
   // South-west, $900 at the south gate pad.
   milk: {
-    rect: { minX: -13, maxX: -3, minZ: 18, maxZ: 29 },
-    entrance: { x: -8, z: 18 },
-    pad: { x: -8, z: 16.4 },
+    rect: { minX: -13, maxX: -6, minZ: 18, maxZ: 29 },
+    entrance: { x: -9.5, z: 18 },
+    pad: { x: -9.5, z: 16.4 },
   },
-  // South-east, $1,800 at the south gate pad.
+  // South, $1,800 at the south gate pad.
   pumpkin: {
-    rect: { minX: 2, maxX: 13, minZ: 18, maxZ: 29 },
-    entrance: { x: 7.5, z: 18 },
-    pad: { x: 7.5, z: 16.4 },
+    rect: { minX: -4, maxX: 3, minZ: 18, maxZ: 29 },
+    entrance: { x: -0.5, z: 18 },
+    pad: { x: -0.5, z: 16.4 },
+  },
+  // West-south, $2,500 at the west gate pad.
+  corn: {
+    rect: { minX: -24, maxX: -14, minZ: 8, maxZ: 17 },
+    entrance: { x: -14, z: 12.5 },
+    pad: { x: -12.4, z: 12.5 },
+  },
+  // East-south, $3,500 at the east gate pad.
+  berry: {
+    rect: { minX: 14, maxX: 23, minZ: 8, maxZ: 17 },
+    entrance: { x: 14, z: 12.5 },
+    pad: { x: 12.4, z: 12.5 },
+  },
+  // North, $5,000 at the north gate pad (between the two forest lots).
+  honey: {
+    rect: { minX: -5, maxX: 3, minZ: -28, maxZ: -18 },
+    entrance: { x: -1, z: -18 },
+    pad: { x: -1, z: -16.4 },
+  },
+  // South-east, $7,000 at the south gate pad (extends past the yard corner).
+  flower: {
+    rect: { minX: 7, maxX: 17, minZ: 18, maxZ: 29 },
+    entrance: { x: 10.5, z: 18 },
+    pad: { x: 12.4, z: 16.4 },
   },
 };
 
 /** South yard gate customers arrive through. It stays shut for the
  *  farmer — customers spawn just inside it — so it is not a player
  *  exit from the yard. */
-const CUSTOMER_GATE = { x: 0.5, z: 18 };
+const CUSTOMER_GATE = { x: 5, z: 18 };
 
 const LAYOUT = {
   playerStart: new THREE.Vector3(0, 0, 1),
   // Wheat tiles live inside the wheat field rect with a 1-unit edge margin.
-  field: { minX: -23, maxX: -16, minZ: -14, maxZ: -4, step: 0.85 },
+  field: { minX: -23, maxX: -16, minZ: -15, maxZ: -7, step: 0.85 },
   barn: { x: 8.5, z: -13.5 },
   forge: { x: -9.5, z: -14.5 },
   // Coop + chickens + egg crate inside the egg field, clear of its entrance lane.
@@ -150,19 +190,29 @@ const LAYOUT = {
     apple: { x: 8.9, z: 7.9, rot: 0 },
     milk: { x: 9.1, z: 10.1, rot: 0.09 },
     pumpkin: { x: 9.6, z: 12.3, rot: 0.18 },
+    // Second row on the yard's west side, between the west gates.
+    corn: { x: -10.8, z: -2.5, rot: 0.15 },
+    berry: { x: -10.4, z: -0.3, rot: 0.05 },
+    honey: { x: -10.4, z: 1.9, rot: -0.05 },
+    flower: { x: -10.8, z: 4.1, rot: -0.15 },
   } as Record<ProductId, { x: number; z: number; rot: number }>,
   sellZone: { x: 5.6, z: 7.9, radius: 3.1 },
+  sellZoneWest: { x: -6.9, z: 0.8, radius: 3.1 },
   cashPad: { x: 1.5, z: 12.5 },
   stall: { x: 10.6, z: 15.5 },
   // Producer crates sit inside their fields near (not in) the entrance lane.
-  appleCrate: { x: -16.7, z: 4.8 },
-  milkCrate: { x: -5.2, z: 20.7 },
-  pumpkinCrate: { x: 10.3, z: 20.7 },
+  appleCrate: { x: -16.7, z: 3.4 },
+  milkCrate: { x: -7.2, z: 20.7 },
+  pumpkinCrate: { x: 1.8, z: 20.7 },
+  cornCrate: { x: -16.7, z: 10.1 },
+  berryCrate: { x: 16.7, z: 10.1 },
+  honeyCrate: { x: 1.3, z: -20.7 },
+  flowerCrate: { x: 13.2, z: 20.7 },
   queueSlots: [
-    { x: 7.8, z: 14.6 },
-    { x: 6.0, z: 15.8 },
-    { x: 4.2, z: 16.6 },
-    { x: 2.4, z: 17.1 },
+    { x: 8.4, z: 14.8 },
+    { x: 6.8, z: 16.0 },
+    { x: 5.2, z: 16.8 },
+    { x: 3.6, z: 17.2 },
   ],
   // ~54° elevation, pulled back slightly for the roomier yard.
   cameraOffset: new THREE.Vector3(3.4, 24.0, 17.2),
@@ -184,21 +234,20 @@ const COLLIDERS: Rect[] = [
   { minX: 5.4, maxX: 10.5, minZ: -15.1, maxZ: -12.0 }, // barn + silo (inset)
   { minX: -10.3, maxX: -8.8, minZ: -15.2, maxZ: -13.9 }, // forge body (anvil walkable)
   { minX: 18.6, maxX: 20.4, minZ: -13.2, maxZ: -11.9 }, // coop (ramp walkable)
-  { minX: 9.05, maxX: 10.15, minZ: 2.95, maxZ: 4.05 }, // wheat bin
-  { minX: 8.55, maxX: 9.65, minZ: 5.15, maxZ: 6.25 }, // egg crates
-  { minX: 8.35, maxX: 9.45, minZ: 7.35, maxZ: 8.45 }, // apple crate (container)
-  { minX: 8.55, maxX: 9.65, minZ: 9.55, maxZ: 10.65 }, // milk rack
-  { minX: 9.05, maxX: 10.15, minZ: 11.75, maxZ: 12.85 }, // pumpkin pile (container)
+  // Market containers (both rows), generated from their layout spots.
+  ...Object.values(LAYOUT.containers).map((spot) => ({
+    minX: spot.x - 0.55, maxX: spot.x + 0.55, minZ: spot.z - 0.55, maxZ: spot.z + 0.55,
+  })),
   { minX: 9.7, maxX: 11.5, minZ: 15.0, maxZ: 16.0 }, // stall counter (sign walkable)
-  // Orchard trunks (inside apple field, clear of entrance lane z=7).
-  { minX: -22.65, maxX: -21.95, minZ: 2.85, maxZ: 3.55 },
-  { minX: -20.15, maxX: -19.45, minZ: 4.25, maxZ: 4.95 },
-  { minX: -22.35, maxX: -21.65, minZ: 10.45, maxZ: 11.15 },
-  { minX: -19.85, maxX: -19.15, minZ: 9.45, maxZ: 10.15 },
-  // Cows (inside pasture field, clear of entrance lane x=-8).
-  { minX: -11.6, maxX: -10.4, minZ: 22.4, maxZ: 23.6 },
-  { minX: -6.6, maxX: -5.4, minZ: 24.9, maxZ: 26.1 },
-  { minX: -11.1, maxX: -9.9, minZ: 26.4, maxZ: 27.6 },
+  // Orchard trunks (inside apple field, clear of entrance lane z=1).
+  { minX: -22.65, maxX: -21.95, minZ: -3.15, maxZ: -2.45 },
+  { minX: -20.15, maxX: -19.45, minZ: -1.75, maxZ: -1.05 },
+  { minX: -22.35, maxX: -21.65, minZ: 3.45, maxZ: 4.15 },
+  { minX: -19.85, maxX: -19.15, minZ: 2.45, maxZ: 3.15 },
+  // Cows (inside pasture field, clear of entrance lane x=-9.5).
+  { minX: -12.1, maxX: -10.9, minZ: 22.4, maxZ: 23.6 },
+  { minX: -8.1, maxX: -6.9, minZ: 24.9, maxZ: 26.1 },
+  { minX: -11.6, maxX: -10.4, minZ: 26.4, maxZ: 27.6 },
 ];
 
 interface WheatTile {
@@ -216,6 +265,7 @@ interface Customer {
   product: ProductId;
   remaining: number;
   patienceMs: number;
+  maxPatienceMs: number;
   state: CustomerState;
   bubble: Bubble;
   exit: THREE.Vector3;
@@ -340,7 +390,9 @@ export class Game {
   private playerVelocity = new THREE.Vector3();
   private stackGroup = new THREE.Group();
   private stackPop = 0;
-  private carrying: Record<ProductId, number> = { wheat: 0, egg: 0, apple: 0, milk: 0, pumpkin: 0 };
+  private carrying: Record<ProductId, number> = Object.fromEntries(
+    (Object.keys(PRODUCTS) as ProductId[]).map((id) => [id, 0]),
+  ) as Record<ProductId, number>;
   private carryingOrder: ProductId[] = [];
 
   private tiles: WheatTile[] = [];
@@ -394,6 +446,9 @@ export class Game {
   /** Gold buy-pad rings inside the yard by each unpaid field's gate. */
   private fieldPads = new Map<ProductId, THREE.Mesh>();
   private fieldBlockedTimerMs = 0;
+  private placeableGroup = new THREE.Group();
+  private pendingPlacement: PlaceableId | null = null;
+  private beehiveTimerMs = 0;
   private forestUiTimerMs = 0;
   private qualityLevel = 0;
   private fpsEma = 60;
@@ -410,13 +465,9 @@ export class Game {
   private activeCashBundles: THREE.Group[] = [];
   // Reused effect objects/geometries — harvesting and cash streams should
   // not allocate new meshes every frame or every pickup.
-  private itemPools: Record<ProductId, THREE.Group[]> = {
-    wheat: [],
-    egg: [],
-    apple: [],
-    milk: [],
-    pumpkin: [],
-  };
+  private itemPools: Record<ProductId, THREE.Group[]> = Object.fromEntries(
+    (Object.keys(PRODUCTS) as ProductId[]).map((id) => [id, []]),
+  ) as unknown as Record<ProductId, THREE.Group[]>;
   private resourcePools: Record<ResourceId, THREE.Group[]> = { wood: [], stone: [], iron: [] };
   private billPool: THREE.Mesh[] = [];
   private bundlePool: THREE.Group[] = [];
@@ -461,6 +512,8 @@ export class Game {
     this.buildWorld();
     this.buildWheatField();
     this.buildForest();
+    this.scene.add(this.placeableGroup);
+    this.refreshPlaceables();
 
     this.player = createPerson({
       skin: 0xf2c79b,
@@ -488,6 +541,7 @@ export class Game {
 
     this.ui = new GameUi(uiRoot, {
       onBuy: (id) => this.buyUpgrade(id),
+      onBuyPlaceable: (id) => this.buyPlaceable(id),
       onCraft: (id) => this.craftWeapon(id),
       onRestart: () => this.restartRun(),
       onToggleMute: () => this.toggleMute(),
@@ -562,13 +616,16 @@ export class Game {
     this.groundPlane(3.3, 37, 0xe3c184, 0.6, 0, 0.015, 0.03); // main N-S lane
     this.groundPlane(29, 3.2, 0xe3c184, 0, 1.2, 0.014, -0.025); // E-W lane
     this.groundPlane(16, 3.2, 0xdfbd7c, 4.5, 8.2, 0.013, 0.04); // market lane
-    this.groundPlane(10, 2.9, 0xe3c184, -9.5, -9, 0.013, 0.05); // to wheat gate
-    this.groundPlane(10, 2.9, 0xe3c184, -9.5, 7, 0.013, -0.04); // to orchard gate
-    this.groundPlane(10, 2.9, 0xe3c184, 9.5, -11.5, 0.013, -0.05); // to coop gate
-    this.groundPlane(11, 2.9, 0xdfbd7c, 9, 1.5, 0.012, 0.03); // to East Woods lane
-    this.groundPlane(2.9, 12, 0xe3c184, -8, 13.5, 0.013, 0.04); // to pasture gate
-    this.groundPlane(2.9, 12, 0xe3c184, 7.5, 13.5, 0.013, -0.04); // to pumpkin gate
-    this.groundPlane(3.6, 9, 0xdfbd7c, 0.5, 16.5, 0.012, 0.02); // customer entrance
+    this.groundPlane(10, 2.9, 0xe3c184, -9.5, -11, 0.013, 0.05); // to wheat gate
+    this.groundPlane(10, 2.9, 0xe3c184, -9.5, 1, 0.013, -0.04); // to orchard gate
+    this.groundPlane(10, 2.9, 0xe3c184, -9.5, 12.5, 0.013, 0.03); // to cornfield gate
+    this.groundPlane(10, 2.9, 0xe3c184, 9.5, -12, 0.013, -0.05); // to coop gate
+    this.groundPlane(11, 2.9, 0xdfbd7c, 9, 0, 0.012, 0.03); // to East Woods gate
+    this.groundPlane(10, 2.9, 0xe3c184, 9.5, 12.5, 0.013, -0.03); // to berry gate
+    this.groundPlane(2.9, 10, 0xe3c184, -1, -13.5, 0.013, 0.02); // to honey gate
+    this.groundPlane(2.9, 12, 0xe3c184, -9.5, 13.5, 0.013, 0.04); // to pasture gate
+    this.groundPlane(2.9, 12, 0xe3c184, -0.5, 13.5, 0.013, -0.04); // to pumpkin gate
+    this.groundPlane(3.6, 9, 0xdfbd7c, 5, 16.5, 0.012, 0.02); // customer entrance
     // Field ground inside each field rect (exact size — contained).
     const fieldGround: [ProductId, number][] = [
       ['wheat', 0xa06a35],
@@ -576,6 +633,10 @@ export class Game {
       ['apple', 0x8fbf4d],
       ['milk', 0x74b944],
       ['pumpkin', 0x8a5a33],
+      ['corn', 0x9a7b2d],
+      ['berry', 0x6d9c46],
+      ['honey', 0xa8c256],
+      ['flower', 0x7fae4c],
     ];
     for (const [product, color] of fieldGround) {
       const r = FIELDS[product].rect;
@@ -619,6 +680,14 @@ export class Game {
     sellRing.position.set(LAYOUT.sellZone.x, 0.04, LAYOUT.sellZone.z);
     this.scene.add(sellRing);
 
+    const sellRingWest = new THREE.Mesh(
+      new THREE.RingGeometry(LAYOUT.sellZoneWest.radius - 0.14, LAYOUT.sellZoneWest.radius, 40),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
+    );
+    sellRingWest.rotation.x = -Math.PI / 2;
+    sellRingWest.position.set(LAYOUT.sellZoneWest.x, 0.04, LAYOUT.sellZoneWest.z);
+    this.scene.add(sellRingWest);
+
     const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.09, 28), mat(0x2b8a3e));
     pad.position.set(LAYOUT.cashPad.x, 0.045, LAYOUT.cashPad.z);
     pad.receiveShadow = true;
@@ -641,7 +710,7 @@ export class Game {
     coop.position.set(LAYOUT.coop.x, 0, LAYOUT.coop.z);
     coop.rotation.y = -0.35;
     this.scene.add(coop);
-    for (const [x, z, rot] of [[21.6, -9.6, 0.7], [17.3, -14.6, -2.2], [21.2, -14.5, 2.4]] as const) {
+    for (const [x, z, rot] of [[21.6, -10.2, 0.7], [17.3, -14.6, -2.2], [21.2, -14.5, 2.4]] as const) {
       const chicken = createChicken();
       chicken.position.set(x, 0, z);
       chicken.rotation.y = rot;
@@ -731,7 +800,7 @@ export class Game {
     // Trees, pines, fences.
     // Decorative trees live on the perimeter, out of the walking lanes.
     const treePositions: [number, number, number, number][] = [
-      [12.7, -16.6, 1.2, 2.1], [-12.7, 16.4, 1.0, 1.3], [-12.7, 0.5, 1.05, 4.0],
+      [5.2, -16.6, 1.2, 2.1], [-12.7, 16.4, 1.0, 1.3], [-12.7, -4.9, 1.05, 4.0],
     ];
     for (const [x, z, s, rot] of treePositions) {
       const tree = createTree(s);
@@ -789,7 +858,9 @@ export class Game {
     return this.save.paidFields[product];
   }
 
-  /** Yard perimeter fence; entrance gaps appear as fields are bought. */
+  /** Yard perimeter fence; entrance gaps appear as fields are bought.
+   *  Forest-lot gates always have a gap filled by their shut gate door;
+   *  the customer gate is shut for the farmer. */
   private rebuildFence(): void {
     for (const child of [...this.fenceGroup.children]) {
       child.traverse((obj) => {
@@ -800,25 +871,27 @@ export class Game {
     const y = YARD;
     const pad = 0.35;
     const gap = 1.7; // half-width of each entrance gap
-    // North side: forest-lot gates (door shut until bought).
-    this.fenceRun(this.fenceGroup, y.minX - pad, y.minZ - pad, y.maxX + pad, y.minZ - pad, [
-      { center: -10, half: gap },
-      { center: 9, half: gap },
-    ]);
-    // South side: customer entrance + pasture/pumpkin gates once paid.
+    const northGaps: { center: number; half: number }[] = [];
     const southGaps = [{ center: CUSTOMER_GATE.x, half: 1.4 }];
-    if (this.fieldUnlocked('milk')) southGaps.push({ center: FIELDS.milk.entrance.x, half: gap });
-    if (this.fieldUnlocked('pumpkin')) {
-      southGaps.push({ center: FIELDS.pumpkin.entrance.x, half: gap });
+    const westGaps: { center: number; half: number }[] = [];
+    const eastGaps: { center: number; half: number }[] = [];
+    for (const lot of FOREST_LOTS) {
+      if (lot.gate.z === y.minZ) northGaps.push({ center: lot.gate.x, half: gap });
+      else if (lot.gate.x === y.maxX) eastGaps.push({ center: lot.gate.z, half: gap });
+      else if (lot.gate.x === y.minX) westGaps.push({ center: lot.gate.z, half: gap });
+      else if (lot.gate.z === y.maxZ) southGaps.push({ center: lot.gate.x, half: gap });
     }
+    for (const product of Object.keys(FIELDS) as ProductId[]) {
+      if (!this.fieldUnlocked(product)) continue;
+      const e = FIELDS[product].entrance;
+      if (e.z === y.minZ) northGaps.push({ center: e.x, half: gap });
+      else if (e.z === y.maxZ) southGaps.push({ center: e.x, half: gap });
+      else if (e.x === y.minX) westGaps.push({ center: e.z, half: gap });
+      else if (e.x === y.maxX) eastGaps.push({ center: e.z, half: gap });
+    }
+    this.fenceRun(this.fenceGroup, y.minX - pad, y.minZ - pad, y.maxX + pad, y.minZ - pad, northGaps);
     this.fenceRun(this.fenceGroup, y.minX - pad, y.maxZ + pad, y.maxX + pad, y.maxZ + pad, southGaps);
-    // West side: wheat gate always; orchard gate once paid.
-    const westGaps = [{ center: FIELDS.wheat.entrance.z, half: gap }];
-    if (this.fieldUnlocked('apple')) westGaps.push({ center: FIELDS.apple.entrance.z, half: gap });
     this.fenceRun(this.fenceGroup, y.minX - pad, y.minZ - pad, y.minX - pad, y.maxZ + pad, westGaps);
-    // East side: East Woods gate always; coop gate once paid.
-    const eastGaps = [{ center: 1.5, half: 1.7 }];
-    if (this.fieldUnlocked('egg')) eastGaps.push({ center: FIELDS.egg.entrance.z, half: gap });
     this.fenceRun(this.fenceGroup, y.maxX + pad, y.minZ - pad, y.maxX + pad, y.maxZ + pad, eastGaps);
     // Shut customer gate filling the south gap: customers arrive just
     // inside it, and the farmer cannot slip out this way.
@@ -845,18 +918,42 @@ export class Game {
       const attachedEast = entrance.x === rect.maxX; // field west of yard
       const attachedWest = entrance.x === rect.minX; // field east of yard
       const attachedNorth = entrance.z === rect.minZ; // field south of yard
+      const attachedSouth = entrance.z === rect.maxZ; // field north of yard
       const r: Rect = {
         minX: rect.minX - pad, maxX: rect.maxX + pad,
         minZ: rect.minZ - pad, maxZ: rect.maxZ + pad,
       };
-      // Horizontal runs clamp to the yard fence line on the attached side.
+      // Runs clamp to the yard fence line on the attached side; where a
+      // field extends past a yard corner, the attached-side run still
+      // fences the part beyond the yard span.
       const hx1 = attachedWest ? YARD.maxX + pad : r.minX;
       const hx2 = attachedEast ? YARD.minX - pad : r.maxX;
       const vz1 = attachedNorth ? YARD.maxZ + pad : r.minZ;
-      if (!attachedNorth) group.add(createFence(hx1, r.minZ, hx2, r.minZ));
-      group.add(createFence(hx1, r.maxZ, hx2, r.maxZ));
-      if (!attachedWest) group.add(createFence(r.minX, vz1, r.minX, r.maxZ));
-      if (!attachedEast) group.add(createFence(r.maxX, vz1, r.maxX, r.maxZ));
+      const vz2 = attachedSouth ? YARD.minZ - pad : r.maxZ;
+      if (attachedSouth) {
+        if (r.minX < YARD.minX - pad) group.add(createFence(r.minX, r.maxZ, YARD.minX - pad, r.maxZ));
+        if (r.maxX > YARD.maxX + pad) group.add(createFence(YARD.maxX + pad, r.maxZ, r.maxX, r.maxZ));
+      } else {
+        group.add(createFence(hx1, r.maxZ, hx2, r.maxZ));
+      }
+      if (attachedNorth) {
+        if (r.minX < YARD.minX - pad) group.add(createFence(r.minX, r.minZ, YARD.minX - pad, r.minZ));
+        if (r.maxX > YARD.maxX + pad) group.add(createFence(YARD.maxX + pad, r.minZ, r.maxX, r.minZ));
+      } else {
+        group.add(createFence(hx1, r.minZ, hx2, r.minZ));
+      }
+      if (attachedWest) {
+        if (r.minZ < YARD.minZ - pad) group.add(createFence(r.minX, r.minZ, r.minX, YARD.minZ - pad));
+        if (r.maxZ > YARD.maxZ + pad) group.add(createFence(r.minX, YARD.maxZ + pad, r.minX, r.maxZ));
+      } else {
+        group.add(createFence(r.minX, vz1, r.minX, vz2));
+      }
+      if (attachedEast) {
+        if (r.minZ < YARD.minZ - pad) group.add(createFence(r.maxX, r.minZ, r.maxX, YARD.minZ - pad));
+        if (r.maxZ > YARD.maxZ + pad) group.add(createFence(r.maxX, YARD.maxZ + pad, r.maxX, r.maxZ));
+      } else {
+        group.add(createFence(r.maxX, vz1, r.maxX, vz2));
+      }
       this.scene.add(group);
     }
     // Outer property boundary enclosing yard + fields + lots.
@@ -907,7 +1004,7 @@ export class Game {
   ): void {
     const crate = createCrate(product);
     crate.position.set(cratePos.x, 0, cratePos.z);
-    crate.rotation.y = { wheat: 0, egg: 0.4, apple: -0.35, milk: 0.55, pumpkin: -0.5 }[product];
+    crate.rotation.y = { wheat: 0, egg: 0.4, apple: -0.35, milk: 0.55, pumpkin: -0.5, corn: 0.3, berry: -0.4, honey: 0.5, flower: -0.3 }[product];
     this.scene.add(crate);
     const bubble = new Bubble('#29b6f6', '#ffffff', 0.95);
     bubble.sprite.position.set(cratePos.x, 2.35, cratePos.z);
@@ -953,10 +1050,10 @@ export class Game {
     // and clear of the entrance lane — nothing spills into the yard/lanes.
     // Apple orchard field (west, outside the fence; $400 at the gate pad).
     for (const [x, z, scale, rot] of [
-      [-22.3, 3.2, 1.05, 0.7],
-      [-19.8, 4.6, 0.95, 2.4],
-      [-22.0, 10.8, 1.1, 4.1],
-      [-19.5, 9.8, 0.95, 1.6],
+      [-22.3, -2.8, 1.05, 0.7],
+      [-19.8, -1.4, 0.95, 2.4],
+      [-22.0, 3.8, 1.1, 4.1],
+      [-19.5, 2.8, 0.95, 1.6],
     ] as const) {
       const tree = createTree(scale);
       tree.position.set(x, 0, z);
@@ -967,13 +1064,13 @@ export class Game {
       FIELDS.apple.rect, `🔒 🍎 $${PRODUCTS.apple.fieldPrice}`,
       FIELDS.apple.entrance.x + 1.2, FIELDS.apple.entrance.z,
     );
-    this.addProducer('apple', LAYOUT.appleCrate, 3200, DROP_AREA_CAPACITY, orchardLock);
+    this.addProducer('apple', LAYOUT.appleCrate, 3200, this.producerStockCap(), orchardLock);
 
     // Cow pasture field (south, outside the fence; $900 at the gate pad).
     for (const [x, z, rot] of [
-      [-11.0, 23.0, 0.5],
-      [-6.0, 25.5, -0.7],
-      [-10.5, 27.0, 2.4],
+      [-11.5, 23.0, 0.5],
+      [-7.5, 25.5, -0.7],
+      [-11.0, 27.0, 2.4],
     ] as const) {
       const cow = createCow();
       cow.position.set(x, 0, z);
@@ -984,7 +1081,7 @@ export class Game {
       FIELDS.milk.rect, `🔒 🥛 $${PRODUCTS.milk.fieldPrice}`,
       FIELDS.milk.entrance.x, FIELDS.milk.entrance.z - 1.2,
     );
-    this.addProducer('milk', LAYOUT.milkCrate, 4200, DROP_AREA_CAPACITY, pastureLock);
+    this.addProducer('milk', LAYOUT.milkCrate, 4200, this.producerStockCap(), pastureLock);
 
     // Pumpkin patch field (south, outside the fence; $1,800 at the gate pad).
     let seed = 777;
@@ -1015,7 +1112,76 @@ export class Game {
       FIELDS.pumpkin.rect, `🔒 🎃 $${PRODUCTS.pumpkin.fieldPrice}`,
       FIELDS.pumpkin.entrance.x, FIELDS.pumpkin.entrance.z - 1.2,
     );
-    this.addProducer('pumpkin', LAYOUT.pumpkinCrate, 5200, DROP_AREA_CAPACITY, pumpkinLock);
+    this.addProducer('pumpkin', LAYOUT.pumpkinCrate, 5200, this.producerStockCap(), pumpkinLock);
+
+    // Cornfield (west-south; $2,500): rows of corn stalks inside the rect,
+    // clear of the entrance lane (z=12.5) and the producer crate.
+    for (const x of [-22.5, -20.5, -18.5]) {
+      for (const z of [9.8, 11.4, 14.2, 15.8]) {
+        const stalk = createCornStalk();
+        stalk.position.set(x, 0, z);
+        stalk.rotation.y = (x * 7 + z * 3) % 3;
+        this.scene.add(stalk);
+      }
+    }
+    const cornLock = this.makePlotLock(
+      FIELDS.corn.rect, `🔒 🌽 $${PRODUCTS.corn.fieldPrice}`,
+      FIELDS.corn.entrance.x + 1.2, FIELDS.corn.entrance.z,
+    );
+    this.addProducer('corn', LAYOUT.cornCrate, 3600, this.producerStockCap(), cornLock);
+
+    // Berry patch (east-south; $3,500): berry bushes inside the rect.
+    for (const [x, z, rot] of [
+      [17.5, 14.8, 0.6], [20.5, 10.2, 2.2], [21.5, 15.2, 4.0], [18.5, 15.8, 1.4], [21.8, 12.6, 3.1],
+    ] as const) {
+      const bush = createBerryBush();
+      bush.position.set(x, 0, z);
+      bush.rotation.y = rot;
+      this.scene.add(bush);
+    }
+    const berryLock = this.makePlotLock(
+      FIELDS.berry.rect, `🔒 🫐 $${PRODUCTS.berry.fieldPrice}`,
+      FIELDS.berry.entrance.x - 1.2, FIELDS.berry.entrance.z,
+    );
+    this.addProducer('berry', LAYOUT.berryCrate, 4400, this.producerStockCap(), berryLock);
+
+    // Beehive meadow (north; $5,000): hives + flower dots inside the rect,
+    // clear of the entrance lane (x=-1).
+    for (const [x, z, rot] of [[-3.6, -24.5, 0.4], [-3.4, -21.2, -0.3], [1.6, -25.8, 0.9]] as const) {
+      const hive = createBeehive();
+      hive.position.set(x, 0, z);
+      hive.rotation.y = rot;
+      this.scene.add(hive);
+    }
+    for (const [x, z] of [[-4.2, -26.8], [0.8, -23.2], [2.2, -21.4], [-2.8, -19.6]] as const) {
+      const clump = createFlowerClump(0xffd43b);
+      clump.position.set(x, 0, z);
+      clump.scale.setScalar(0.8);
+      this.scene.add(clump);
+    }
+    const honeyLock = this.makePlotLock(
+      FIELDS.honey.rect, `🔒 🍯 $${PRODUCTS.honey.fieldPrice}`,
+      FIELDS.honey.entrance.x, FIELDS.honey.entrance.z + 1.2,
+    );
+    this.addProducer('honey', LAYOUT.honeyCrate, 6000, this.producerStockCap(), honeyLock);
+
+    // Flower garden (south-east; $7,000): colored flower beds inside the
+    // rect, clear of the entrance lane (x=10.5).
+    const flowerColors = [0xec407a, 0xffd43b, 0xab47bc, 0xff7043, 0xef5350, 0x42a5f5];
+    let flowerIndex = 0;
+    for (const x of [8.6, 12.6, 15.4]) {
+      for (const z of [21.6, 24.2, 26.8]) {
+        const clump = createFlowerClump(flowerColors[flowerIndex++ % flowerColors.length]);
+        clump.position.set(x, 0, z);
+        clump.scale.setScalar(1.25);
+        this.scene.add(clump);
+      }
+    }
+    const flowerLock = this.makePlotLock(
+      FIELDS.flower.rect, `🔒 🌻 $${PRODUCTS.flower.fieldPrice}`,
+      FIELDS.flower.entrance.x, FIELDS.flower.entrance.z - 1.2,
+    );
+    this.addProducer('flower', LAYOUT.flowerCrate, 7000, this.producerStockCap(), flowerLock);
   }
 
   private buildWheatField(): void {
@@ -1318,7 +1484,7 @@ export class Game {
       carrying: { ...this.carrying },
       capacity: this.capacity(),
       dropAreaUnits: this.counterStockTotal(),
-      dropAreaCapacity: DROP_AREA_CAPACITY * Object.keys(PRODUCTS).length,
+      dropAreaCapacity: this.containerCapacity() * Object.keys(PRODUCTS).length,
       levels: { ...this.save.levels },
       muted: this.save.muted,
       joystickSide: this.save.joystickSide,
@@ -1339,6 +1505,10 @@ export class Game {
         : (TUTORIAL_STEPS[this.save.tutorialStep]?.text ?? null),
       questStep: Math.min(this.save.tutorialStep, TUTORIAL_STEPS.length),
       questTotal: TUTORIAL_STEPS.length,
+      placeableCounts: this.placeableCounts(),
+      clearedLots: this.clearedLotCount(),
+      freePads: this.freePadCount(),
+      pendingPlacement: this.pendingPlacement,
     });
   }
 
@@ -1347,11 +1517,11 @@ export class Game {
   }
 
   private refreshEggBubble(): void {
-    const full = this.eggStock >= TUNING.eggs.stockCap;
+    const full = this.eggStock >= this.producerStockCap();
     this.eggBubble.setText(
-      `🥚 ${this.eggStock}/${TUNING.eggs.stockCap}${full ? ' MAX' : ''}`,
+      `🥚 ${this.eggStock}/${this.producerStockCap()}${full ? ' MAX' : ''}`,
     );
-    if (this.eggCrate) this.refreshCrateStock(this.eggCrate, this.eggStock, TUNING.eggs.stockCap);
+    if (this.eggCrate) this.refreshCrateStock(this.eggCrate, this.eggStock, this.producerStockCap());
   }
 
   private acquireItem(product: ProductId): THREE.Group {
@@ -1613,7 +1783,7 @@ export class Game {
   ): void {
     // Trays/baskets/cans tumble gently so their contents read in flight;
     // bales and pumpkins spin freely.
-    const spin = { wheat: 5.5, egg: 2.2, apple: 3.2, milk: 2.6, pumpkin: 4.2 }[product];
+    const spin = { wheat: 5.5, egg: 2.2, apple: 3.2, milk: 2.6, pumpkin: 4.2, corn: 3.6, berry: 2.4, honey: 2.2, flower: 2.8 }[product];
     this.spawnDrop(this.acquireItem(product), from, to, {
       kind,
       duration: 0.46,
@@ -1696,11 +1866,14 @@ export class Game {
     person.group.add(bubble.sprite);
     this.scene.add(person.group);
 
+    const maxPatienceMs =
+      TUNING.customers.patienceMs * patienceMultiplierFor(this.placeableCounts());
     this.customers.push({
       person,
       product,
       remaining: qty,
-      patienceMs: TUNING.customers.patienceMs,
+      patienceMs: maxPatienceMs,
+      maxPatienceMs,
       state: 'entering',
       bubble,
       exit: new THREE.Vector3(CUSTOMER_GATE.x, 0, CUSTOMER_GATE.z - 0.7),
@@ -1758,7 +1931,7 @@ export class Game {
       }
       if (customer.state === 'waiting') {
         customer.patienceMs -= deltaSec * 1000;
-        const ratio = customer.patienceMs / TUNING.customers.patienceMs;
+        const ratio = customer.patienceMs / customer.maxPatienceMs;
         customer.bubble.setText(
           `${PRODUCTS[customer.product].icon} ×${customer.remaining}`,
           Math.max(0, ratio),
@@ -1781,7 +1954,7 @@ export class Game {
   /* ----------------------------- Economy ----------------------------- */
 
   private updateWheat(deltaSec: number): void {
-    const regrowSec = regrowSecFor(this.save.levels);
+    const regrowSec = regrowSecFor(this.save.levels) / regrowthMultiplierFor(this.placeableCounts());
     let dirty = false;
     for (const tile of this.tiles) {
       if (tile.growth < 1) {
@@ -1839,9 +2012,10 @@ export class Game {
 
   private updateEggs(deltaMs: number): void {
     if (!this.coopUnlocked()) return;
-    if (this.eggStock < TUNING.eggs.stockCap) {
+    deltaMs *= regrowthMultiplierFor(this.placeableCounts());
+    if (this.eggStock < this.producerStockCap()) {
       this.eggTimerMs += deltaMs;
-      while (this.eggTimerMs >= TUNING.eggs.produceMs && this.eggStock < TUNING.eggs.stockCap) {
+      while (this.eggTimerMs >= TUNING.eggs.produceMs && this.eggStock < this.producerStockCap()) {
         this.eggTimerMs -= TUNING.eggs.produceMs;
         this.eggStock += 1;
         this.refreshEggBubble();
@@ -1876,6 +2050,7 @@ export class Game {
   }
 
   private updateProducers(deltaMs: number): void {
+    deltaMs *= regrowthMultiplierFor(this.placeableCounts());
     for (const producer of this.producers) {
       if (!this.fieldUnlocked(producer.product)) continue;
       if (producer.stock < producer.stockCap) {
@@ -1928,7 +2103,10 @@ export class Game {
 
   private playerInSellZone(): boolean {
     const pos = this.player.group.position;
-    return Math.hypot(pos.x - LAYOUT.sellZone.x, pos.z - LAYOUT.sellZone.z) <= LAYOUT.sellZone.radius;
+    return (
+      Math.hypot(pos.x - LAYOUT.sellZone.x, pos.z - LAYOUT.sellZone.z) <= LAYOUT.sellZone.radius ||
+      Math.hypot(pos.x - LAYOUT.sellZoneWest.x, pos.z - LAYOUT.sellZoneWest.z) <= LAYOUT.sellZoneWest.radius
+    );
   }
 
   /* ---------------- Market containers ----------------
@@ -1945,7 +2123,7 @@ export class Game {
 
   /** Free units in a product's own container. */
   private containerRoom(product: ProductId): number {
-    return Math.max(0, DROP_AREA_CAPACITY - this.save.counterStock[product]);
+    return Math.max(0, this.containerCapacity() - this.save.counterStock[product]);
   }
 
   /** Best unload room among carried products; > 0 means unloading works. */
@@ -1992,7 +2170,7 @@ export class Game {
       container.bubble.setText(
         locked && stock <= 0
           ? `🔒 $${def.fieldPrice} ${def.icon}`
-          : `${def.icon} ${stock}/${DROP_AREA_CAPACITY}${stock >= DROP_AREA_CAPACITY ? ' FULL' : ''}`,
+          : `${def.icon} ${stock}/${this.containerCapacity()}${stock >= this.containerCapacity() ? ' FULL' : ''}`,
       );
     }
   }
@@ -2030,7 +2208,7 @@ export class Game {
         this.counterBlockedTimerMs = 1800;
         const full = Object.values(PRODUCTS)
           .filter((def) => this.carrying[def.id] > 0 && this.containerRoom(def.id) <= 0)
-          .map((def) => `${def.icon} ${def.name} ${DROP_AREA_CAPACITY}/${DROP_AREA_CAPACITY}`)
+          .map((def) => `${def.icon} ${def.name} ${this.containerCapacity()}/${this.containerCapacity()}`)
           .join(' · ');
         const pos = this.player.group.position;
         this.floatText(
@@ -2083,13 +2261,13 @@ export class Game {
     const stock = this.save.counterStock[customer.product];
     const batch = Math.min(customer.remaining, stock, Math.max(2, Math.ceil(stock / 5)), 8);
     this.save.counterStock[customer.product] -= batch;
-    this.pendingCash += priceFor(def, this.save.levels) * batch;
+    this.pendingCash += Math.round(priceFor(def, this.save.levels) * priceMultiplierFor(this.placeableCounts()) * batch);
     this.pendingCashUnits += batch;
     this.cashPadUnits += batch;
     customer.remaining -= batch;
     customer.patienceMs = Math.min(
-      TUNING.customers.patienceMs,
-      customer.patienceMs + TUNING.customers.patienceMs * 0.2,
+      customer.maxPatienceMs,
+      customer.patienceMs + customer.maxPatienceMs * 0.2,
     );
     this.sellTimerMs = TUNING.selling.sellTickMs;
     this.audio.sell();
@@ -2110,7 +2288,7 @@ export class Game {
     this.addXp(TUNING.xp.perItemSold * batch);
     customer.bubble.setText(
       customer.remaining > 0 ? `${def.icon} ×${customer.remaining}` : '😍',
-      customer.patienceMs / TUNING.customers.patienceMs,
+      customer.patienceMs / customer.maxPatienceMs,
     );
     this.refreshContainerDisplays();
 
@@ -2297,6 +2475,228 @@ export class Game {
     this.updateHint();
   }
 
+
+  /* ---------------- Placeable upgrade items ----------------
+   * Bought in the upgrade panel, placed by standing on a glowing pad in
+   * a CLEARED forest lot (3 pads per lot). Effects stack with caps via
+   * the config helpers; placed items persist and restart clears them. */
+
+  private placeableCounts(): PlaceableCounts {
+    const counts = emptyPlaceableCounts();
+    for (const placed of this.save.placeables) counts[placed.item] += 1;
+    return counts;
+  }
+
+  private containerCapacity(): number {
+    return DROP_AREA_CAPACITY + containerCapacityBonusFor(this.placeableCounts());
+  }
+
+  private producerStockCap(): number {
+    return TUNING.eggs.stockCap + producerCapacityBonusFor(this.placeableCounts());
+  }
+
+  private clearedLotCount(): number {
+    return FOREST_LOTS.filter((lot) => this.save.lots[lot.id] === 'cleared').length;
+  }
+
+  private freePadCount(): number {
+    return Math.max(
+      0,
+      this.clearedLotCount() * PADS_PER_LOT - this.save.placeables.length,
+    );
+  }
+
+  /** Pad positions inside a lot rect, clear of the gate lane. */
+  private placeablePadPos(lotId: string, padIndex: number): { x: number; z: number } | null {
+    const lot = FOREST_LOTS.find((def) => def.id === lotId);
+    if (!lot || padIndex < 0 || padIndex >= PADS_PER_LOT) return null;
+    const minX = lot.center.x - lot.width / 2;
+    const maxX = lot.center.x + lot.width / 2;
+    const minZ = lot.center.z - lot.depth / 2;
+    const maxZ = lot.center.z + lot.depth / 2;
+    const pads = [
+      { x: minX + 3, z: minZ + 3 },
+      { x: maxX - 3, z: minZ + 3 },
+      { x: lot.center.x, z: maxZ - 2.5 },
+    ];
+    return pads[padIndex];
+  }
+
+  /** Rebuild pad discs + placed models from the save. */
+  private refreshPlaceables(): void {
+    for (const child of [...this.placeableGroup.children]) {
+      child.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+      });
+    }
+    this.placeableGroup.clear();
+    const occupied = new Set(this.save.placeables.map((p) => `${p.lotId}:${p.padIndex}`));
+    for (const lot of FOREST_LOTS) {
+      if (this.save.lots[lot.id] !== 'cleared') continue;
+      for (let padIndex = 0; padIndex < PADS_PER_LOT; padIndex++) {
+        const pos = this.placeablePadPos(lot.id, padIndex)!;
+        if (!occupied.has(`${lot.id}:${padIndex}`)) {
+          const pending = this.pendingPlacement !== null;
+          const disc = new THREE.Mesh(
+            new THREE.CylinderGeometry(1.15, 1.25, 0.09, 24),
+            new THREE.MeshStandardMaterial({
+              color: pending ? 0xffd43b : 0xd7c9a3,
+              emissive: pending ? 0x8a6d00 : 0x000000,
+              roughness: 0.9,
+              flatShading: true,
+            }),
+          );
+          disc.position.set(pos.x, 0.05, pos.z);
+          disc.receiveShadow = true;
+          disc.name = 'placeable-pad';
+          this.placeableGroup.add(disc);
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(1.28, 1.42, 28),
+            new THREE.MeshBasicMaterial({
+              color: pending ? 0xffffff : 0x9e8f6a,
+              transparent: true,
+              opacity: pending ? 0.9 : 0.5,
+              side: THREE.DoubleSide,
+            }),
+          );
+          ring.rotation.x = -Math.PI / 2;
+          ring.position.set(pos.x, 0.06, pos.z);
+          ring.name = 'placeable-pad-ring';
+          this.placeableGroup.add(ring);
+        }
+      }
+    }
+    for (const placed of this.save.placeables) {
+      const pos = this.placeablePadPos(placed.lotId, placed.padIndex);
+      if (!pos) continue;
+      const model = createPlaceable(placed.item);
+      model.position.set(pos.x, 0, pos.z);
+      model.rotation.y = (placed.padIndex * 0.7) % 1.4 - 0.35;
+      this.placeableGroup.add(model);
+      const def = PLACEABLES.find((d) => d.id === placed.item)!;
+      const label = new Bubble('#fff8e7', '#5d4037', 0.95);
+      label.setText(`${def.icon} ${def.name}`);
+      label.sprite.position.set(pos.x, 3.4, pos.z);
+      this.placeableGroup.add(label.sprite);
+    }
+    // Capacity effects apply immediately everywhere they are read.
+    for (const producer of this.producers) {
+      producer.stockCap = this.producerStockCap();
+      this.refreshProducerBubble(producer);
+    }
+    this.refreshEggBubble();
+    if (this.containers.size > 0) this.refreshContainerDisplays();
+  }
+
+  /** Panel buy/select: enter placement mode. Returns true to close panel. */
+  private buyPlaceable(id: PlaceableId): boolean {
+    const def = PLACEABLES.find((d) => d.id === id)!;
+    if (this.pendingPlacement === id) {
+      this.pendingPlacement = null;
+      this.refreshPlaceables();
+      this.refreshUi();
+      this.updateHint();
+      return false;
+    }
+    if (this.clearedLotCount() === 0) {
+      this.ui.showBanner('🌲 No cleared lot yet', 'Clear a forest lot to place items — each cleared lot has 3 pads.');
+      this.audio.denied();
+      return false;
+    }
+    if (this.freePadCount() === 0) {
+      this.ui.showBanner('🌻 Pads full', 'Clear another forest lot for more placement pads.');
+      this.audio.denied();
+      return false;
+    }
+    const cost = placeableCost(def, this.placeableCounts()[id]);
+    if (this.save.money < cost) {
+      this.ui.showBanner(
+        `${def.icon} ${def.name} costs $${cost}`,
+        `You have $${this.save.money} — sell more goods first.`,
+      );
+      this.audio.denied();
+      return false;
+    }
+    this.pendingPlacement = id;
+    this.refreshPlaceables();
+    this.ui.showBanner(
+      `${def.icon} Placing ${def.name} ($${cost})`,
+      'Walk to a glowing pad in a cleared forest lot and stand on it.',
+    );
+    this.refreshUi();
+    this.updateHint();
+    return true;
+  }
+
+  private updatePlaceables(deltaMs: number): void {
+    // Windmill blades spin; pending pads pulse.
+    const t = performance.now() / 1000;
+    this.placeableGroup.traverse((obj) => {
+      if (obj.userData.spin) obj.rotation.z -= deltaMs * 0.0012;
+      if (obj.name === 'placeable-pad-ring' && this.pendingPlacement) {
+        const pulse = 1 + Math.sin(t * 5) * 0.12;
+        obj.scale.set(pulse, pulse, 1);
+      }
+    });
+    // Beehives: passive honey stock with the meadow, else small income.
+    const hives = this.placeableCounts().beehive;
+    if (hives > 0) {
+      this.beehiveTimerMs += deltaMs;
+      if (this.beehiveTimerMs >= 20000) {
+        this.beehiveTimerMs = 0;
+        const first = this.save.placeables.find((p) => p.item === 'beehive');
+        const pos = first ? this.placeablePadPos(first.lotId, first.padIndex) : null;
+        if (this.fieldUnlocked('honey')) {
+          const producer = this.producers.find((p) => p.product === 'honey');
+          if (producer && producer.stock < producer.stockCap) {
+            producer.stock = Math.min(producer.stockCap, producer.stock + hives);
+            this.refreshProducerBubble(producer);
+            if (pos) this.floatText(new THREE.Vector3(pos.x, 2.6, pos.z), `🐝 +${hives} 🍯`, '#ef6c00');
+          }
+        } else {
+          const income = 2 * hives;
+          this.save.money += income;
+          this.save.totalEarned += income;
+          if (pos) this.floatText(new THREE.Vector3(pos.x, 2.6, pos.z), `🐝 +$${income}`, '#2b8a3e');
+          this.persist();
+          this.refreshUi();
+        }
+      }
+    }
+    if (!this.pendingPlacement) return;
+    const def = PLACEABLES.find((d) => d.id === this.pendingPlacement)!;
+    const cost = placeableCost(def, this.placeableCounts()[def.id]);
+    const pos = this.player.group.position;
+    for (const lot of FOREST_LOTS) {
+      if (this.save.lots[lot.id] !== 'cleared') continue;
+      for (let padIndex = 0; padIndex < PADS_PER_LOT; padIndex++) {
+        if (this.save.placeables.some((p) => p.lotId === lot.id && p.padIndex === padIndex)) continue;
+        const pad = this.placeablePadPos(lot.id, padIndex)!;
+        if (Math.hypot(pos.x - pad.x, pos.z - pad.z) > 1.5) continue;
+        if (this.save.money < cost) {
+          this.ui.showBanner(`${def.icon} ${def.name} costs $${cost}`, `You have $${this.save.money}.`);
+          this.audio.denied();
+          this.pendingPlacement = null;
+          this.refreshPlaceables();
+          this.refreshUi();
+          this.updateHint();
+          return;
+        }
+        this.save.money -= cost;
+        this.save.placeables.push({ item: def.id, lotId: lot.id, padIndex });
+        this.pendingPlacement = null;
+        this.audio.upgrade();
+        this.burst(new THREE.Vector3(pad.x, 1.6, pad.z), 0xffd43b, 20, 1);
+        this.ui.showBanner(`${def.icon} ${def.name} placed!`, def.description);
+        this.refreshPlaceables();
+        this.persist();
+        this.refreshUi();
+        this.updateHint();
+        return;
+      }
+    }
+  }
+
   private restartRun(): void {
     const { joystickSide, muted, quality, tutorialStep, tutorialDone, seenHints } = this.save;
     clearSave();
@@ -2312,7 +2712,9 @@ export class Game {
     this.deadlockTimerMs = 0;
     this.ui.hideGameOver();
     this.cancelJoystick();
-    this.carrying = { wheat: 0, egg: 0, apple: 0, milk: 0, pumpkin: 0 };
+    this.carrying = Object.fromEntries(
+      (Object.keys(PRODUCTS) as ProductId[]).map((id) => [id, 0]),
+    ) as Record<ProductId, number>;
     this.carryingOrder = [];
     this.rebuildStack();
     for (const customer of this.customers) {
@@ -2351,6 +2753,9 @@ export class Game {
     this.playerHp = COMBAT.playerMaxHp;
     this.knockback.set(0, 0, 0);
     this.resetForest();
+    this.pendingPlacement = null;
+    this.beehiveTimerMs = 0;
+    this.refreshPlaceables();
     this.equipWeaponVisual();
     this.spawnCustomer();
     this.persist();
@@ -2370,7 +2775,7 @@ export class Game {
       cashOnPad: this.cashPileValue,
       pendingCash: this.pendingCash,
       dropAreaUnits: this.counterStockTotal(),
-      dropAreaCapacity: DROP_AREA_CAPACITY * Object.keys(PRODUCTS).length,
+      dropAreaCapacity: this.containerCapacity() * Object.keys(PRODUCTS).length,
       counterStock: this.save.counterStock,
       counterRoom: this.unloadRoom(),
       money: this.save.money,
@@ -2403,7 +2808,7 @@ export class Game {
       .join(' ');
     this.ui.showGameOver(
       `Your backpack is full (${goods}), their market containers are full ` +
-        `(${DROP_AREA_CAPACITY}/${DROP_AREA_CAPACITY} each) with nothing selling, ` +
+        `(${this.containerCapacity()}/${this.containerCapacity()} each) with nothing selling, ` +
         `there's no cash to collect, and you don't have enough money to expand.`,
       this.save.totalEarned,
       this.save.customersServed,
@@ -2424,11 +2829,14 @@ export class Game {
     const room = this.unloadRoom();
     const stock = this.counterStockTotal();
     let hint: string;
-    if (total > 0 && room <= 0) {
+    if (this.pendingPlacement) {
+      const def = PLACEABLES.find((d) => d.id === this.pendingPlacement)!;
+      hint = `${def.icon} Placing ${def.name} — walk to a glowing pad in a cleared forest lot and stand on it`;
+    } else if (total > 0 && room <= 0) {
       // Blocked unloading always explains itself.
       const full = Object.values(PRODUCTS)
         .filter((def) => this.carrying[def.id] > 0)
-        .map((def) => `${def.icon} ${DROP_AREA_CAPACITY}/${DROP_AREA_CAPACITY}`)
+        .map((def) => `${def.icon} ${this.containerCapacity()}/${this.containerCapacity()}`)
         .join(' · ');
       hint = `🧺 Container full (${full}) — wait for customers to buy`;
     } else if (total >= this.capacity()) {
@@ -2463,6 +2871,13 @@ export class Game {
     ) {
       return true;
     }
+    // Placed upgrade items are solid (walk-out logic still applies).
+    for (const placed of this.save.placeables) {
+      const pad = this.placeablePadPos(placed.lotId, placed.padIndex);
+      if (!pad) continue;
+      const half = placed.item === 'storageShed' || placed.item === 'greenhouse' ? 0.95 : 0.7;
+      if (Math.abs(x - pad.x) < half + r && Math.abs(z - pad.z) < half + r) return true;
+    }
     // Forest obstacles are small circles so the farmer slips between them.
     for (const lot of this.lots) {
       for (const obstacle of lot.obstacles) {
@@ -2485,18 +2900,45 @@ export class Game {
    */
   private playableRects(): Rect[] {
     const rects: Rect[] = [YARD];
+    // Field/lot interiors are inset from the shared fence line and joined
+    // to the yard only by a gate corridor, so the shared fence cannot be
+    // crossed anywhere except through the gate gap.
+    const addAttached = (rect: Rect, gate: { x: number; z: number }) => {
+      const inset = 0.6;
+      const half = 1.55; // corridor half-width (gate gap is 1.7)
+      const inner = { ...rect };
+      if (gate.x === rect.maxX) inner.maxX -= inset;
+      else if (gate.x === rect.minX) inner.minX += inset;
+      else if (gate.z === rect.maxZ) inner.maxZ -= inset;
+      else if (gate.z === rect.minZ) inner.minZ += inset;
+      rects.push(inner);
+      if (gate.x === rect.maxX || gate.x === rect.minX) {
+        rects.push({
+          minX: gate.x === rect.maxX ? rect.maxX - inset : gate.x - inset,
+          maxX: gate.x === rect.maxX ? gate.x + inset : rect.minX + inset,
+          minZ: gate.z - half, maxZ: gate.z + half,
+        });
+      } else {
+        rects.push({
+          minX: gate.x - half, maxX: gate.x + half,
+          minZ: gate.z === rect.maxZ ? rect.maxZ - inset : gate.z - inset,
+          maxZ: gate.z === rect.maxZ ? gate.z + inset : rect.minZ + inset,
+        });
+      }
+    };
     for (const product of Object.keys(FIELDS) as ProductId[]) {
-      if (!this.fieldUnlocked(product)) continue;
-      rects.push(FIELDS[product].rect);
+      if (this.fieldUnlocked(product)) {
+        addAttached(FIELDS[product].rect, FIELDS[product].entrance);
+      }
     }
     for (const lot of this.lots) {
       if (this.save.lots[lot.def.id] === 'locked') continue;
-      rects.push({
+      addAttached({
         minX: lot.def.center.x - lot.def.width / 2,
         maxX: lot.def.center.x + lot.def.width / 2,
         minZ: lot.def.center.z - lot.def.depth / 2,
         maxZ: lot.def.center.z + lot.def.depth / 2,
-      });
+      }, lot.def.gate);
     }
     return rects;
   }
@@ -2740,24 +3182,49 @@ export class Game {
     const fencePad = 0.35;
     const fenceGroup = new THREE.Group();
     const attachedWest = def.gate.x === minX; // lot east of yard
+    const attachedEast = def.gate.x === maxX; // lot west of yard
+    const attachedNorth = def.gate.z === minZ; // lot south of yard
     const attachedSouth = def.gate.z === maxZ; // lot north of yard
-    const hx1 = attachedWest ? YARD.maxX + fencePad : minX - fencePad;
-    if (!attachedSouth) {
-      fenceGroup.add(createFence(minX - fencePad, minZ - fencePad, maxX + fencePad, minZ - fencePad));
+    const r: Rect = {
+      minX: minX - fencePad, maxX: maxX + fencePad,
+      minZ: minZ - fencePad, maxZ: maxZ + fencePad,
+    };
+    const hx1 = attachedWest ? YARD.maxX + fencePad : r.minX;
+    const hx2 = attachedEast ? YARD.minX - fencePad : r.maxX;
+    const vz1 = attachedNorth ? YARD.maxZ + fencePad : r.minZ;
+    const vz2 = attachedSouth ? YARD.minZ - fencePad : r.maxZ;
+    if (attachedSouth) {
+      if (r.minX < YARD.minX - fencePad) fenceGroup.add(createFence(r.minX, r.maxZ, YARD.minX - fencePad, r.maxZ));
+      if (r.maxX > YARD.maxX + fencePad) fenceGroup.add(createFence(YARD.maxX + fencePad, r.maxZ, r.maxX, r.maxZ));
+    } else {
+      fenceGroup.add(createFence(hx1, r.maxZ, hx2, r.maxZ));
     }
-    fenceGroup.add(createFence(hx1, maxZ + fencePad, maxX + fencePad, maxZ + fencePad));
-    if (!attachedWest) {
-      fenceGroup.add(createFence(minX - fencePad, minZ - fencePad, minX - fencePad, maxZ + fencePad));
+    if (attachedNorth) {
+      if (r.minX < YARD.minX - fencePad) fenceGroup.add(createFence(r.minX, r.minZ, YARD.minX - fencePad, r.minZ));
+      if (r.maxX > YARD.maxX + fencePad) fenceGroup.add(createFence(YARD.maxX + fencePad, r.minZ, r.maxX, r.minZ));
+    } else {
+      fenceGroup.add(createFence(hx1, r.minZ, hx2, r.minZ));
     }
-    fenceGroup.add(createFence(maxX + fencePad, minZ - fencePad, maxX + fencePad, maxZ + fencePad));
+    if (attachedWest) {
+      if (r.minZ < YARD.minZ - fencePad) fenceGroup.add(createFence(r.minX, r.minZ, r.minX, YARD.minZ - fencePad));
+      if (r.maxZ > YARD.maxZ + fencePad) fenceGroup.add(createFence(r.minX, YARD.maxZ + fencePad, r.minX, r.maxZ));
+    } else {
+      fenceGroup.add(createFence(r.minX, vz1, r.minX, vz2));
+    }
+    if (attachedEast) {
+      if (r.minZ < YARD.minZ - fencePad) fenceGroup.add(createFence(r.maxX, r.minZ, r.maxX, YARD.minZ - fencePad));
+      if (r.maxZ > YARD.maxZ + fencePad) fenceGroup.add(createFence(r.maxX, YARD.maxZ + fencePad, r.maxX, r.maxZ));
+    } else {
+      fenceGroup.add(createFence(r.maxX, vz1, r.maxX, vz2));
+    }
     group.add(fenceGroup);
 
     const gate = createGate();
     // Gate door sits in the yard fence line, widened to fill its gap.
-    const gateOutX = attachedWest ? fencePad : 0;
-    const gateOutZ = attachedSouth ? -fencePad : 0;
+    const gateOutX = attachedWest ? fencePad : attachedEast ? -fencePad : 0;
+    const gateOutZ = attachedSouth ? -fencePad : attachedNorth ? fencePad : 0;
     gate.position.set(def.gate.x + gateOutX, 0, def.gate.z + gateOutZ);
-    gate.rotation.y = attachedWest ? Math.PI / 2 : 0;
+    gate.rotation.y = attachedWest || attachedEast ? Math.PI / 2 : 0;
     gate.scale.x = 1.45; // posts meet the fence gap edges
     group.add(gate);
     const gateDoor = gate.getObjectByName('gate-door') ?? null;
@@ -3004,9 +3471,10 @@ export class Game {
       this.burst(pos, 0xffd43b, 30, 1.4);
       this.ui.showBanner(
         `🌻 ${lot.def.name} cleared!`,
-        `Farm expanded · +$${lot.def.rewardMoney} · +${lot.def.rewardXp} XP`,
+        `Farm expanded · +$${lot.def.rewardMoney} · +${lot.def.rewardXp} XP · 3 placeable pads unlocked (⬆ Upgrades)`,
       );
       this.refreshLotSign(lot);
+      this.refreshPlaceables();
       this.addXp(lot.def.rewardXp);
       this.persist();
       this.refreshUi();
@@ -3033,7 +3501,9 @@ export class Game {
     this.burst(new THREE.Vector3(pos.x, 1.4, pos.z), 0xef5350, 10, 0.8);
     if (this.playerHp <= 0) {
       // Death: respawn at the barn, carried stack dropped.
-      this.carrying = { wheat: 0, egg: 0, apple: 0, milk: 0, pumpkin: 0 };
+      this.carrying = Object.fromEntries(
+      (Object.keys(PRODUCTS) as ProductId[]).map((id) => [id, 0]),
+    ) as Record<ProductId, number>;
       this.carryingOrder = [];
       this.rebuildStack();
       pos.set(LAYOUT.barn.x, 0, LAYOUT.barn.z + 3.4);
@@ -3334,13 +3804,14 @@ export class Game {
     const pos = this.player.group.position;
     if (!step) return { x: pos.x, z: pos.z };
     switch (step.target) {
-      case 'wheat': return { x: -19.5, z: -9 };
+      case 'wheat': return { x: -19.5, z: -11 };
       case 'truck': return { x: LAYOUT.sellZone.x, z: LAYOUT.sellZone.z };
       case 'cashPad': return { x: LAYOUT.cashPad.x, z: LAYOUT.cashPad.z };
       case 'stall': return { x: LAYOUT.stall.x - 1.5, z: LAYOUT.stall.z };
       case 'coop': return { x: FIELDS.egg.pad!.x, z: FIELDS.egg.pad!.z };
       case 'forestGate': return { x: FOREST_LOTS[0].gate.x, z: FOREST_LOTS[0].gate.z };
       case 'forge': return { x: LAYOUT.forge.x, z: LAYOUT.forge.z + 1.8 };
+      case 'corn': return { x: FIELDS.corn.pad!.x, z: FIELDS.corn.pad!.z };
       default: return { x: pos.x, z: pos.z };
     }
   }
@@ -3357,6 +3828,8 @@ export class Game {
       case 'forest':
         return this.save.resources.wood > 0 || this.save.lots[FOREST_LOTS[0].id] !== 'locked';
       case 'craft': return this.save.ownedWeapons.length > 1;
+      case 'expand':
+        return this.fieldUnlocked('corn') || this.save.placeables.length > 0;
       default: return true;
     }
   }
@@ -3452,12 +3925,13 @@ export class Game {
       this.updateCashCollection();
       this.updateCustomers(deltaSec);
       this.updateFieldPurchases(deltaSec * 1000);
+      this.updatePlaceables(deltaSec * 1000);
       this.updateForest(deltaSec);
 
       this.spawnTimerMs -= deltaSec * 1000;
       if (this.spawnTimerMs <= 0) {
         this.spawnCustomer();
-        this.spawnTimerMs = TUNING.customers.spawnIntervalMs;
+        this.spawnTimerMs = TUNING.customers.spawnIntervalMs / patienceMultiplierFor(this.placeableCounts());
       }
       this.updateDeadlock(deltaSec * 1000);
       this.updateTutorial(deltaSec);

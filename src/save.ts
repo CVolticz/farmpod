@@ -1,10 +1,12 @@
 import {
   FOREST_LOTS,
   MAX_LEVEL,
+  PLACEABLES,
   PRODUCTS,
   UPGRADES,
   WEAPONS,
   levelForXp,
+  type PlaceableId,
   type ProductId,
   type ResourceId,
   type UpgradeId,
@@ -40,13 +42,26 @@ export interface SaveState {
   tutorialStep: number;
   tutorialDone: boolean;
   seenHints: string[];
+  /** Upgrade items placed on pads in cleared forest lots. */
+  placeables: PlacedItem[];
 }
+
+export interface PlacedItem {
+  item: PlaceableId;
+  lotId: string;
+  padIndex: number;
+}
+
+/** Placement pads per cleared forest lot. */
+export const PADS_PER_LOT = 3;
 
 const SAVE_KEY = 'farmpod-save-v2';
 
 /** Container stock from an old/corrupt save: non-negative ints, capped at 100 each. */
 function sanitizeCounterStock(raw: unknown): Record<ProductId, number> {
-  const stock: Record<ProductId, number> = { wheat: 0, egg: 0, apple: 0, milk: 0, pumpkin: 0 };
+  const stock = Object.fromEntries(
+    (Object.keys(PRODUCTS) as ProductId[]).map((id) => [id, 0]),
+  ) as Record<ProductId, number>;
   if (!raw || typeof raw !== 'object') return stock;
   for (const product of Object.keys(stock) as ProductId[]) {
     const value = (raw as Record<string, unknown>)[product];
@@ -61,6 +76,8 @@ function sanitizeCounterStock(raw: unknown): Record<ProductId, number> {
  *  they had reached as already paid, so nobody loses progress. */
 const LEGACY_UNLOCK_LEVEL: Record<ProductId, number> = {
   wheat: 1, egg: 2, apple: 3, milk: 4, pumpkin: 5,
+  // Newer fields were never level-unlocked — legacy saves must buy them.
+  corn: 99, berry: 99, honey: 99, flower: 99,
 };
 
 function sanitizePaidFields(
@@ -84,6 +101,26 @@ function sanitizePaidFields(
   return paid;
 }
 
+/** Placed items from a save: valid item/lot/pad, one item per pad. */
+function sanitizePlaceables(raw: unknown): PlacedItem[] {
+  if (!Array.isArray(raw)) return [];
+  const placed: PlacedItem[] = [];
+  const usedPads = new Set<string>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const { item, lotId, padIndex } = entry as Partial<PlacedItem>;
+    if (!PLACEABLES.some((def) => def.id === item)) continue;
+    if (!FOREST_LOTS.some((lot) => lot.id === lotId)) continue;
+    if (typeof padIndex !== 'number' || !Number.isInteger(padIndex)) continue;
+    if (padIndex < 0 || padIndex >= PADS_PER_LOT) continue;
+    const key = `${lotId}:${padIndex}`;
+    if (usedPads.has(key)) continue;
+    usedPads.add(key);
+    placed.push({ item: item as PlaceableId, lotId: lotId as string, padIndex });
+  }
+  return placed;
+}
+
 export function defaultSave(): SaveState {
   const levels = {} as Record<UpgradeId, number>;
   for (const def of UPGRADES) levels[def.id] = 0;
@@ -102,11 +139,16 @@ export function defaultSave(): SaveState {
     lots: Object.fromEntries(FOREST_LOTS.map((lot) => [lot.id, 'locked' as LotState])),
     lotClearedIds: {},
     quality: 'auto',
-    counterStock: { wheat: 0, egg: 0, apple: 0, milk: 0, pumpkin: 0 },
-    paidFields: { wheat: true, egg: false, apple: false, milk: false, pumpkin: false },
+    counterStock: Object.fromEntries(
+      (Object.keys(PRODUCTS) as ProductId[]).map((id) => [id, 0]),
+    ) as Record<ProductId, number>,
+    paidFields: Object.fromEntries(
+      (Object.keys(PRODUCTS) as ProductId[]).map((id) => [id, PRODUCTS[id].fieldPrice <= 0]),
+    ) as Record<ProductId, boolean>,
     tutorialStep: 0,
     tutorialDone: false,
     seenHints: [],
+    placeables: [],
   };
 }
 
@@ -187,6 +229,7 @@ export function loadSave(): SaveState {
       seenHints: Array.isArray(parsed.seenHints)
         ? parsed.seenHints.filter((h): h is string => typeof h === 'string')
         : [],
+      placeables: sanitizePlaceables(parsed.placeables),
     };
   } catch {
     return fallback;
