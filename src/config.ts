@@ -385,10 +385,10 @@ export const FOREST_LOTS: ForestLotDef[] = [
     id: 'east-woods',
     name: 'East Woods',
     price: 150,
-    center: { x: 23, z: 4 },
+    center: { x: 20.5, z: 4 }, // attaches to yard east fence (x=14)
     width: 13,
     depth: 16,
-    gate: { x: 16.5, z: 1.5 },
+    gate: { x: 14, z: 1.5 }, // gate in the shared yard fence
     trees: 5, rocks: 2, ironRocks: 0, branches: 3,
     creatures: [{ type: 'boar', count: 1 }],
     toughness: 1,
@@ -398,10 +398,10 @@ export const FOREST_LOTS: ForestLotDef[] = [
     id: 'north-pines',
     name: 'North Pines',
     price: 600,
-    center: { x: 9, z: -27 },
+    center: { x: 9, z: -23.5 }, // attaches to yard north fence (z=-18)
     width: 16,
     depth: 11,
-    gate: { x: 9, z: -21.5 },
+    gate: { x: 9, z: -18 },
     trees: 8, rocks: 4, ironRocks: 2, branches: 4,
     creatures: [{ type: 'boar', count: 2 }, { type: 'wolf', count: 1 }],
     toughness: 1.5,
@@ -411,10 +411,10 @@ export const FOREST_LOTS: ForestLotDef[] = [
     id: 'wolf-hollow',
     name: 'Wolf Hollow',
     price: 1500,
-    center: { x: -10, z: -27.5 },
+    center: { x: -10, z: -24 }, // attaches to yard north fence (z=-18)
     width: 17,
     depth: 12,
-    gate: { x: -10, z: -21.5 },
+    gate: { x: -10, z: -18 },
     trees: 10, rocks: 6, ironRocks: 4, branches: 5,
     creatures: [{ type: 'wolf', count: 3 }, { type: 'boar', count: 2 }],
     toughness: 2.2,

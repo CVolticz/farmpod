@@ -71,74 +71,63 @@ import { Bubble, createFloatText, disposeSprite } from './sprites';
 /* ------------------------------ Layout (world units, XZ plane) ------------------------------ */
 
 /**
- * Layout: a roomy central yard inside the perimeter fence (barn, forge,
- * market containers, cash pad, stall, customer queue, wide open lanes).
- * Producer FIELDS attach OUTSIDE the fence, each with its own fence and
- * an entrance gap facing the yard; locked fields open at their level.
- * Forest lots sit farther out beyond the fields, reached by short lanes.
- * Every field's obstacles stay inside that field's rect with an edge
- * margin — nothing spills into lanes or neighbouring fields.
+ * Layout (like a fence-permit plot plan): a roomy central yard inside a
+ * continuous perimeter fence (barn, forge, market containers, cash pad,
+ * stall, customer queue, wide open lanes). Extension FIELDS and forest
+ * lots attach DIRECTLY outside that fence line — the yard fence is their
+ * shared inner edge, gates in it are the only crossings, no corridors or
+ * floating plots. An outer property-boundary fence encloses the fields
+ * and lots. Locked fields open at their level; every field's obstacles
+ * stay inside that field's rect with an edge margin.
  */
 const YARD: Rect = { minX: -14, maxX: 14, minZ: -18, maxZ: 18 };
 
 interface FieldDef {
-  /** Field rectangle outside the yard fence. */
+  /** Field rectangle attached outside the yard fence; its inner edge
+   *  is the yard edge itself, so the yard fence is the shared wall. */
   rect: Rect;
-  /** Entrance gap centre on the yard-facing side. */
+  /** Gate centre in the shared yard fence. */
   entrance: { x: number; z: number };
-  /** Walkable corridor between yard fence and field fence. */
-  corridor: Rect;
   unlockLevel: number;
 }
 
 const FIELDS: Record<ProductId, FieldDef> = {
   // West-north, open from the start.
   wheat: {
-    rect: { minX: -24, maxX: -15, minZ: -15, maxZ: -3 },
-    entrance: { x: -14.5, z: -9 },
-    corridor: { minX: -15, maxX: -14, minZ: -10.7, maxZ: -7.3 },
+    rect: { minX: -24, maxX: -14, minZ: -15, maxZ: -3 },
+    entrance: { x: -14, z: -9 },
     unlockLevel: 1,
   },
   // East-north, Lv 2.
   egg: {
-    rect: { minX: 15, maxX: 23, minZ: -16, maxZ: -7 },
-    entrance: { x: 14.5, z: -11.5 },
-    corridor: { minX: 14, maxX: 15, minZ: -13.2, maxZ: -9.8 },
+    rect: { minX: 14, maxX: 23, minZ: -16, maxZ: -7 },
+    entrance: { x: 14, z: -11.5 },
     unlockLevel: 2,
   },
   // West-south, Lv 3.
   apple: {
-    rect: { minX: -24, maxX: -15, minZ: 1, maxZ: 13 },
-    entrance: { x: -14.5, z: 7 },
-    corridor: { minX: -15, maxX: -14, minZ: 5.3, maxZ: 8.7 },
+    rect: { minX: -24, maxX: -14, minZ: 1, maxZ: 13 },
+    entrance: { x: -14, z: 7 },
     unlockLevel: 3,
   },
   // South-west, Lv 4.
   milk: {
-    rect: { minX: -13, maxX: -3, minZ: 19, maxZ: 29 },
-    entrance: { x: -8, z: 18.5 },
-    corridor: { minX: -9.7, maxX: -6.3, minZ: 18, maxZ: 19 },
+    rect: { minX: -13, maxX: -3, minZ: 18, maxZ: 29 },
+    entrance: { x: -8, z: 18 },
     unlockLevel: 4,
   },
   // South-east, Lv 5.
   pumpkin: {
-    rect: { minX: 2, maxX: 13, minZ: 19, maxZ: 29 },
-    entrance: { x: 7.5, z: 18.5 },
-    corridor: { minX: 5.8, maxX: 9.2, minZ: 18, maxZ: 19 },
+    rect: { minX: 2, maxX: 13, minZ: 18, maxZ: 29 },
+    entrance: { x: 7.5, z: 18 },
     unlockLevel: 5,
   },
 };
 
-/** Short lanes from the yard fence to each forest-lot gate (beyond the fields). */
-const FOREST_CORRIDORS: Rect[] = [
-  { minX: 14, maxX: 16.5, minZ: -0.2, maxZ: 3.2 }, // East Woods gate (16.5, 1.5)
-  { minX: 7.3, maxX: 10.7, minZ: -21.5, maxZ: -18 }, // North Pines gate (9, -21.5)
-  { minX: -11.7, maxX: -8.3, minZ: -21.5, maxZ: -18 }, // Wolf Hollow gate (-10, -21.5)
-];
-
-/** South yard entrance customers arrive through. */
+/** South yard gate customers arrive through. It stays shut for the
+ *  farmer — customers spawn just inside it — so it is not a player
+ *  exit from the yard. */
 const CUSTOMER_GATE = { x: 0.5, z: 18 };
-const CUSTOMER_CORRIDOR: Rect = { minX: -0.9, maxX: 1.9, minZ: 18, maxZ: 20.5 };
 
 const LAYOUT = {
   playerStart: new THREE.Vector3(0, 0, 1),
@@ -788,7 +777,7 @@ export class Game {
     const y = YARD;
     const pad = 0.35;
     const gap = 1.7; // half-width of each entrance gap
-    // North side: forest-lane gates (always open).
+    // North side: forest-lot gates (door shut until bought).
     this.fenceRun(this.fenceGroup, y.minX - pad, y.minZ - pad, y.maxX + pad, y.minZ - pad, [
       { center: -10, half: gap },
       { center: 9, half: gap },
@@ -804,32 +793,69 @@ export class Game {
     const westGaps = [{ center: FIELDS.wheat.entrance.z, half: gap }];
     if (this.fieldUnlocked('apple')) westGaps.push({ center: FIELDS.apple.entrance.z, half: gap });
     this.fenceRun(this.fenceGroup, y.minX - pad, y.minZ - pad, y.minX - pad, y.maxZ + pad, westGaps);
-    // East side: East Woods lane always; coop gate at Lv 2.
+    // East side: East Woods gate always; coop gate at Lv 2.
     const eastGaps = [{ center: 1.5, half: 1.7 }];
     if (this.fieldUnlocked('egg')) eastGaps.push({ center: FIELDS.egg.entrance.z, half: gap });
     this.fenceRun(this.fenceGroup, y.maxX + pad, y.minZ - pad, y.maxX + pad, y.maxZ + pad, eastGaps);
+    // Shut customer gate filling the south gap: customers arrive just
+    // inside it, and the farmer cannot slip out this way.
+    const customerGate = createGate();
+    customerGate.position.set(CUSTOMER_GATE.x, 0, y.maxZ + pad);
+    customerGate.scale.x = 1.22; // posts meet the fence gap edges
+    this.fenceGroup.add(customerGate);
   }
 
-  /** Each field's own fence outside the yard, entrance gap facing the yard. */
+  /**
+   * Extension fields attach directly outside the yard fence: the yard
+   * fence is their shared inner edge (gate gap in it when unlocked),
+   * and each field fences its other three sides, runs ending at the
+   * yard fence line so there are no gaps at the corners. Fences sit
+   * one player radius outside the walkable rect. An outer
+   * property-boundary fence then encloses fields and lots, like the
+   * dashed boundary on a plot plan.
+   */
   private buildFieldFences(): void {
+    const pad = 0.35;
     for (const product of Object.keys(FIELDS) as ProductId[]) {
-      const { rect: r, entrance } = FIELDS[product];
+      const { rect, entrance } = FIELDS[product];
       const group = new THREE.Group();
-      const gap = 1.7;
-      // Entrance side is whichever field edge faces the yard.
-      const onWest = Math.abs(entrance.x - r.minX) < Math.abs(entrance.x - r.maxX) &&
-        entrance.x < r.minX + 1;
-      const onEast = entrance.x > r.maxX - 1;
-      const onNorth = entrance.z < r.minZ + 1;
-      this.fenceRun(group, r.minX, r.minZ, r.maxX, r.minZ,
-        onNorth ? [{ center: entrance.x, half: gap }] : []);
-      this.fenceRun(group, r.minX, r.maxZ, r.maxX, r.maxZ, []);
-      this.fenceRun(group, r.minX, r.minZ, r.minX, r.maxZ,
-        onWest ? [{ center: entrance.z, half: gap }] : []);
-      this.fenceRun(group, r.maxX, r.minZ, r.maxX, r.maxZ,
-        onEast ? [{ center: entrance.z, half: gap }] : []);
+      const attachedEast = entrance.x === rect.maxX; // field west of yard
+      const attachedWest = entrance.x === rect.minX; // field east of yard
+      const attachedNorth = entrance.z === rect.minZ; // field south of yard
+      const r: Rect = {
+        minX: rect.minX - pad, maxX: rect.maxX + pad,
+        minZ: rect.minZ - pad, maxZ: rect.maxZ + pad,
+      };
+      // Horizontal runs clamp to the yard fence line on the attached side.
+      const hx1 = attachedWest ? YARD.maxX + pad : r.minX;
+      const hx2 = attachedEast ? YARD.minX - pad : r.maxX;
+      const vz1 = attachedNorth ? YARD.maxZ + pad : r.minZ;
+      if (!attachedNorth) group.add(createFence(hx1, r.minZ, hx2, r.minZ));
+      group.add(createFence(hx1, r.maxZ, hx2, r.maxZ));
+      if (!attachedWest) group.add(createFence(r.minX, vz1, r.minX, r.maxZ));
+      if (!attachedEast) group.add(createFence(r.maxX, vz1, r.maxX, r.maxZ));
       this.scene.add(group);
     }
+    // Outer property boundary enclosing yard + fields + lots.
+    let minX = YARD.minX, maxX = YARD.maxX, minZ = YARD.minZ, maxZ = YARD.maxZ;
+    const include = (r: Rect) => {
+      minX = Math.min(minX, r.minX); maxX = Math.max(maxX, r.maxX);
+      minZ = Math.min(minZ, r.minZ); maxZ = Math.max(maxZ, r.maxZ);
+    };
+    for (const product of Object.keys(FIELDS) as ProductId[]) include(FIELDS[product].rect);
+    for (const lot of FOREST_LOTS) {
+      include({
+        minX: lot.center.x - lot.width / 2, maxX: lot.center.x + lot.width / 2,
+        minZ: lot.center.z - lot.depth / 2, maxZ: lot.center.z + lot.depth / 2,
+      });
+    }
+    const b = pad + 0.7; // easement strip between field fences and boundary
+    const boundary = new THREE.Group();
+    boundary.add(createFence(minX - b, minZ - b, maxX + b, minZ - b));
+    boundary.add(createFence(maxX + b, minZ - b, maxX + b, maxZ + b));
+    boundary.add(createFence(maxX + b, maxZ + b, minX - b, maxZ + b));
+    boundary.add(createFence(minX - b, maxZ + b, minX - b, minZ - b));
+    this.scene.add(boundary);
   }
 
   /** Shade + Lv sign over a locked field (its fence is built separately). */
@@ -1564,7 +1590,7 @@ export class Game {
     person.group.position.set(
       CUSTOMER_GATE.x + (fromLeft ? -1.1 : 1.1),
       0,
-      CUSTOMER_GATE.z + 2.6,
+      CUSTOMER_GATE.z - 0.7, // just inside the shut customer gate
     );
     person.facing = fromLeft ? Math.PI / 2 : -Math.PI / 2;
     person.group.rotation.y = person.facing;
@@ -1582,7 +1608,7 @@ export class Game {
       patienceMs: TUNING.customers.patienceMs,
       state: 'entering',
       bubble,
-      exit: new THREE.Vector3(CUSTOMER_GATE.x, 0, CUSTOMER_GATE.z + 3),
+      exit: new THREE.Vector3(CUSTOMER_GATE.x, 0, CUSTOMER_GATE.z - 0.7),
     });
   }
 
@@ -2355,32 +2381,64 @@ export class Game {
   }
 
   /**
-   * Walkable area: the yard inside the perimeter fence, each unlocked
-   * field outside it plus its entrance corridor, the customer entrance,
-   * forest-lane corridors, and any opened/cleared forest lot + gate apron.
+   * The hard playable area: a union of rectangles — the yard inside the
+   * perimeter fence, each unlocked field attached outside it, and any
+   * opened/cleared forest lot attached outside it. The
+   * customer gate is NOT part of it, locked fields/lots are not part
+   * of it, and there is no gate-apron circle, so the only crossings
+   * between rectangles are the intended gates. Every rectangle edge
+   * has a visible fence one player radius outside it.
    */
-  private allowedArea(x: number, z: number): boolean {
-    const inRect = (r: Rect) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
-    if (inRect(YARD) || inRect(CUSTOMER_CORRIDOR)) return true;
+  private playableRects(): Rect[] {
+    const rects: Rect[] = [YARD];
     for (const product of Object.keys(FIELDS) as ProductId[]) {
       if (!this.fieldUnlocked(product)) continue;
-      if (inRect(FIELDS[product].rect) || inRect(FIELDS[product].corridor)) return true;
-    }
-    for (const corridor of FOREST_CORRIDORS) {
-      if (inRect(corridor)) return true;
+      rects.push(FIELDS[product].rect);
     }
     for (const lot of this.lots) {
-      const state = this.save.lots[lot.def.id];
-      const gateDist = Math.hypot(x - lot.def.gate.x, z - lot.def.gate.z);
-      if (gateDist < 1.7) return true;
-      if (state === 'locked') continue;
-      const minX = lot.def.center.x - lot.def.width / 2;
-      const maxX = lot.def.center.x + lot.def.width / 2;
-      const minZ = lot.def.center.z - lot.def.depth / 2;
-      const maxZ = lot.def.center.z + lot.def.depth / 2;
-      if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) return true;
+      if (this.save.lots[lot.def.id] === 'locked') continue;
+      rects.push({
+        minX: lot.def.center.x - lot.def.width / 2,
+        maxX: lot.def.center.x + lot.def.width / 2,
+        minZ: lot.def.center.z - lot.def.depth / 2,
+        maxZ: lot.def.center.z + lot.def.depth / 2,
+      });
     }
-    return false;
+    return rects;
+  }
+
+  private allowedArea(x: number, z: number): boolean {
+    return this.playableRects().some(
+      (r) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ,
+    );
+  }
+
+  /**
+   * Hard containment guarantee, checked every frame: if the farmer is
+   * somehow outside the playable union (knockback, a teleport, a state
+   * change locking the ground under them), snap to the nearest point
+   * inside it. Movement itself is already gated by allowedArea, so
+   * this should never fire in normal play — it exists so leaving the
+   * playable area is impossible, not just unlikely.
+   */
+  private enforceContainment(): void {
+    const pos = this.player.group.position;
+    if (this.allowedArea(pos.x, pos.z)) return;
+    let best: { x: number; z: number } | null = null;
+    let bestDist = Infinity;
+    for (const r of this.playableRects()) {
+      const x = Math.min(r.maxX, Math.max(r.minX, pos.x));
+      const z = Math.min(r.maxZ, Math.max(r.minZ, pos.z));
+      const dist = Math.hypot(x - pos.x, z - pos.z);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = { x, z };
+      }
+    }
+    if (best) {
+      pos.x = best.x;
+      pos.z = best.z;
+    }
   }
 
   /**
@@ -2418,6 +2476,7 @@ export class Game {
     this.tryMove(this.knockback.x * deltaSec, this.knockback.z * deltaSec);
     this.knockback.multiplyScalar(Math.max(0, 1 - deltaSec * 7));
     this.tryMove(this.playerVelocity.x * deltaSec, this.playerVelocity.z * deltaSec);
+    this.enforceContainment();
 
     const speedFactor = Math.min(1, this.playerVelocity.length() / speed);
     faceDirection(this.player, this.playerVelocity.x, this.playerVelocity.z, deltaSec);
@@ -2580,44 +2639,38 @@ export class Game {
     ground.receiveShadow = true;
     group.add(ground);
 
-    // Perimeter fence with a gap at the gate.
+    // Lot attaches directly outside the yard fence: that fence is the
+    // shared inner edge (gate door in it), the lot fences its other
+    // three sides one player radius outside the walkable rect, runs
+    // ending at the yard fence line.
+    const fencePad = 0.35;
     const fenceGroup = new THREE.Group();
-    const sides: [number, number, number, number][] = [
-      [minX, minZ, maxX, minZ],
-      [maxX, minZ, maxX, maxZ],
-      [maxX, maxZ, minX, maxZ],
-      [minX, maxZ, minX, minZ],
-    ];
-    for (const [x1, z1, x2, z2] of sides) {
-      const length = Math.hypot(x2 - x1, z2 - z1);
-      const gateT =
-        Math.abs(x2 - x1) > Math.abs(z2 - z1)
-          ? (def.gate.x - x1) / (x2 - x1 || 1)
-          : (def.gate.z - z1) / (z2 - z1 || 1);
-      const onSide =
-        def.gate.x >= Math.min(x1, x2) - 0.6 && def.gate.x <= Math.max(x1, x2) + 0.6 &&
-        def.gate.z >= Math.min(z1, z2) - 0.6 && def.gate.z <= Math.max(z1, z2) + 0.6 &&
-        gateT > 0.05 && gateT < 0.95;
-      if (!onSide) {
-        fenceGroup.add(createFence(x1, z1, x2, z2));
-      } else {
-        const gap = 1.6 / length;
-        const a = Math.max(0, gateT - gap);
-        const b = Math.min(1, gateT + gap);
-        if (a > 0.02) fenceGroup.add(createFence(x1, z1, x1 + (x2 - x1) * a, z1 + (z2 - z1) * a));
-        if (b < 0.98) fenceGroup.add(createFence(x1 + (x2 - x1) * b, z1 + (z2 - z1) * b, x2, z2));
-      }
+    const attachedWest = def.gate.x === minX; // lot east of yard
+    const attachedSouth = def.gate.z === maxZ; // lot north of yard
+    const hx1 = attachedWest ? YARD.maxX + fencePad : minX - fencePad;
+    if (!attachedSouth) {
+      fenceGroup.add(createFence(minX - fencePad, minZ - fencePad, maxX + fencePad, minZ - fencePad));
     }
+    fenceGroup.add(createFence(hx1, maxZ + fencePad, maxX + fencePad, maxZ + fencePad));
+    if (!attachedWest) {
+      fenceGroup.add(createFence(minX - fencePad, minZ - fencePad, minX - fencePad, maxZ + fencePad));
+    }
+    fenceGroup.add(createFence(maxX + fencePad, minZ - fencePad, maxX + fencePad, maxZ + fencePad));
     group.add(fenceGroup);
 
     const gate = createGate();
-    gate.position.set(def.gate.x, 0, def.gate.z);
-    gate.rotation.y = Math.abs(def.gate.x - minX) < 1 || Math.abs(def.gate.x - maxX) < 1 ? Math.PI / 2 : 0;
+    // Gate door sits in the yard fence line, widened to fill its gap.
+    const gateOutX = attachedWest ? fencePad : 0;
+    const gateOutZ = attachedSouth ? -fencePad : 0;
+    gate.position.set(def.gate.x + gateOutX, 0, def.gate.z + gateOutZ);
+    gate.rotation.y = attachedWest ? Math.PI / 2 : 0;
+    gate.scale.x = 1.45; // posts meet the fence gap edges
     group.add(gate);
     const gateDoor = gate.getObjectByName('gate-door') ?? null;
     if (state !== 'locked' && gateDoor) gateDoor.rotation.y = -1.9;
-    fenceGroup.visible = state !== 'cleared';
-    gate.visible = state !== 'cleared';
+    // Fence and gate stay up even once cleared (door open): the lot is
+    // farm expansion, but its boundary is still a real, visible fence
+    // rather than an invisible wall at the meadow's edge.
 
     // Buy pad ring at the gate.
     const pad = new THREE.Mesh(
@@ -2840,7 +2893,7 @@ export class Game {
     const { cleared, total } = this.lotProgress(lot);
     if (cleared >= total && this.save.lots[lot.def.id] === 'open') {
       this.save.lots[lot.def.id] = 'cleared';
-      lot.fenceGroup.visible = false;
+      // Fence stays (gate open) so the boundary remains visible.
       lot.ground.material = mat(0x8fd35f);
       this.save.money += lot.def.rewardMoney;
       this.audio.upgrade();

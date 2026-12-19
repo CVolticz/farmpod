@@ -42,11 +42,13 @@ external art or audio assets. Progress saves to `localStorage`.
   | 5 | 580 | 🎃 Pumpkin patch field (south gate) |
 
   The barn, forge, market containers, cash pad and customer queue live in a
-  roomy central **yard** inside the perimeter fence. Producer **fields attach
-  outside the fence** (wheat west from the start; coop, orchard, pasture and
-  pumpkin fields as you level), each with its own fence and entrance gate —
-  locked fields are shaded with a "Lv N" sign until you reach that level,
-  and each field's obstacles stay inside its own fence.
+  roomy central **yard** inside a continuous perimeter fence. Extension
+  **fields attach directly outside that fence** (wheat west from the start;
+  coop, orchard, pasture and pumpkin fields as you level), sharing the yard
+  fence as their inner edge with a gate in it — locked fields are shaded
+  with a "Lv N" sign until you reach that level, each field's obstacles stay
+  inside its own fence, and an outer property-boundary fence encloses the
+  whole farm. Gates are the only way in or out of any area.
 - Watch the **🎒 FULL** indicator: if your backpack is full of goods nobody
   in line wants, there's no cash to collect, and you can't afford a bigger
   stack, the run ends — restart fresh from the Game Over screen.
