@@ -77,8 +77,10 @@ import { Bubble, createFloatText, disposeSprite } from './sprites';
  * lots attach DIRECTLY outside that fence line — the yard fence is their
  * shared inner edge, gates in it are the only crossings, no corridors or
  * floating plots. An outer property-boundary fence encloses the fields
- * and lots. Locked fields open at their level; every field's obstacles
- * stay inside that field's rect with an edge margin.
+ * and lots. Extension fields are pay-to-access: buy them at the gold
+ * pad inside the yard by their gate (wheat is open from the start);
+ * every field's obstacles stay inside that field's rect with an edge
+ * margin.
  */
 const YARD: Rect = { minX: -14, maxX: 14, minZ: -18, maxZ: 18 };
 
@@ -88,7 +90,8 @@ interface FieldDef {
   rect: Rect;
   /** Gate centre in the shared yard fence. */
   entrance: { x: number; z: number };
-  unlockLevel: number;
+  /** Buy-pad centre inside the yard by the gate (null for wheat). */
+  pad: { x: number; z: number } | null;
 }
 
 const FIELDS: Record<ProductId, FieldDef> = {
@@ -96,31 +99,31 @@ const FIELDS: Record<ProductId, FieldDef> = {
   wheat: {
     rect: { minX: -24, maxX: -14, minZ: -15, maxZ: -3 },
     entrance: { x: -14, z: -9 },
-    unlockLevel: 1,
+    pad: null,
   },
-  // East-north, Lv 2.
+  // East-north, $150 at the east gate pad.
   egg: {
     rect: { minX: 14, maxX: 23, minZ: -16, maxZ: -7 },
     entrance: { x: 14, z: -11.5 },
-    unlockLevel: 2,
+    pad: { x: 12.4, z: -11.5 },
   },
-  // West-south, Lv 3.
+  // West-south, $400 at the west gate pad.
   apple: {
     rect: { minX: -24, maxX: -14, minZ: 1, maxZ: 13 },
     entrance: { x: -14, z: 7 },
-    unlockLevel: 3,
+    pad: { x: -12.4, z: 7 },
   },
-  // South-west, Lv 4.
+  // South-west, $900 at the south gate pad.
   milk: {
     rect: { minX: -13, maxX: -3, minZ: 18, maxZ: 29 },
     entrance: { x: -8, z: 18 },
-    unlockLevel: 4,
+    pad: { x: -8, z: 16.4 },
   },
-  // South-east, Lv 5.
+  // South-east, $1,800 at the south gate pad.
   pumpkin: {
     rect: { minX: 2, maxX: 13, minZ: 18, maxZ: 29 },
     entrance: { x: 7.5, z: 18 },
-    unlockLevel: 5,
+    pad: { x: 7.5, z: 16.4 },
   },
 };
 
@@ -387,7 +390,10 @@ export class Game {
   private sinceHurtMs = 99999;
   private knockback = new THREE.Vector3();
   private weaponGroup: THREE.Group | null = null;
-  private gateHold: { lotId: string; tMs: number } | null = null;
+  private gateHold: { kind: 'lot' | 'field'; id: string; tMs: number } | null = null;
+  /** Gold buy-pad rings inside the yard by each unpaid field's gate. */
+  private fieldPads = new Map<ProductId, THREE.Mesh>();
+  private fieldBlockedTimerMs = 0;
   private forestUiTimerMs = 0;
   private qualityLevel = 0;
   private fpsEma = 60;
@@ -504,7 +510,7 @@ export class Game {
       this.visibilityPaused = document.hidden;
       if (document.hidden) this.cancelJoystick();
     });
-    this.applyLevelUnlocks(false);
+    this.refreshFieldStates(true);
     this.spawnCustomer();
     this.spawnTimerMs = 1600;
     this.refreshUi();
@@ -656,8 +662,8 @@ export class Game {
     shade.position.set((eggRect.minX + eggRect.maxX) / 2, 1.6, (eggRect.minZ + eggRect.maxZ) / 2);
     this.coopLock.add(shade);
     this.coopSign = new Bubble('#fff8e7', '#5d4037', 1.25);
-    this.coopSign.setText('🔒 Lv 2 🥚');
-    this.coopSign.sprite.position.set(FIELDS.egg.entrance.x + 1.2, 4.1, FIELDS.egg.entrance.z);
+    this.coopSign.setText(`🔒 🥚 $${PRODUCTS.egg.fieldPrice}`);
+    this.coopSign.sprite.position.set(FIELDS.egg.entrance.x - 1.2, 4.1, FIELDS.egg.entrance.z);
     this.coopLock.add(this.coopSign.sprite);
     this.coopLock.visible = !this.coopUnlocked();
     this.scene.add(this.coopLock);
@@ -700,6 +706,22 @@ export class Game {
       });
     }
     this.refreshContainerDisplays();
+
+    // Gold buy pads inside the yard by each extension field's gate —
+    // same hold-to-buy pattern as forest lots. Hidden once paid.
+    for (const def of Object.values(PRODUCTS)) {
+      const padSpot = FIELDS[def.id].pad;
+      if (!padSpot) continue;
+      const pad = new THREE.Mesh(
+        new THREE.RingGeometry(0.85, 1.05, 28),
+        new THREE.MeshBasicMaterial({ color: 0xffd43b, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }),
+      );
+      pad.rotation.x = -Math.PI / 2;
+      pad.position.set(padSpot.x, 0.05, padSpot.z);
+      pad.visible = !this.fieldUnlocked(def.id);
+      this.scene.add(pad);
+      this.fieldPads.set(def.id, pad);
+    }
 
     const stall = createStall();
     stall.position.set(LAYOUT.stall.x, 0, LAYOUT.stall.z);
@@ -761,12 +783,13 @@ export class Game {
     segment(cursor, end);
   }
 
+  /** Pay-to-access: a field is open iff bought at its gate pad
+   *  (wheat is always open). Farm level never gates a field. */
   private fieldUnlocked(product: ProductId): boolean {
-    if (product === 'egg') return this.coopUnlocked();
-    return this.save.level >= FIELDS[product].unlockLevel;
+    return this.save.paidFields[product];
   }
 
-  /** Yard perimeter fence; entrance gaps appear as fields unlock. */
+  /** Yard perimeter fence; entrance gaps appear as fields are bought. */
   private rebuildFence(): void {
     for (const child of [...this.fenceGroup.children]) {
       child.traverse((obj) => {
@@ -782,18 +805,18 @@ export class Game {
       { center: -10, half: gap },
       { center: 9, half: gap },
     ]);
-    // South side: customer entrance + pasture/pumpkin gates when unlocked.
+    // South side: customer entrance + pasture/pumpkin gates once paid.
     const southGaps = [{ center: CUSTOMER_GATE.x, half: 1.4 }];
     if (this.fieldUnlocked('milk')) southGaps.push({ center: FIELDS.milk.entrance.x, half: gap });
     if (this.fieldUnlocked('pumpkin')) {
       southGaps.push({ center: FIELDS.pumpkin.entrance.x, half: gap });
     }
     this.fenceRun(this.fenceGroup, y.minX - pad, y.maxZ + pad, y.maxX + pad, y.maxZ + pad, southGaps);
-    // West side: wheat gate always; orchard gate at Lv 3.
+    // West side: wheat gate always; orchard gate once paid.
     const westGaps = [{ center: FIELDS.wheat.entrance.z, half: gap }];
     if (this.fieldUnlocked('apple')) westGaps.push({ center: FIELDS.apple.entrance.z, half: gap });
     this.fenceRun(this.fenceGroup, y.minX - pad, y.minZ - pad, y.minX - pad, y.maxZ + pad, westGaps);
-    // East side: East Woods gate always; coop gate at Lv 2.
+    // East side: East Woods gate always; coop gate once paid.
     const eastGaps = [{ center: 1.5, half: 1.7 }];
     if (this.fieldUnlocked('egg')) eastGaps.push({ center: FIELDS.egg.entrance.z, half: gap });
     this.fenceRun(this.fenceGroup, y.maxX + pad, y.minZ - pad, y.maxX + pad, y.maxZ + pad, eastGaps);
@@ -858,7 +881,7 @@ export class Game {
     this.scene.add(boundary);
   }
 
-  /** Shade + Lv sign over a locked field (its fence is built separately). */
+  /** Shade + price sign over an unpaid field (its fence is built separately). */
   private makePlotLock(rect: Rect, label: string, signX: number, signZ: number): THREE.Group {
     const lock = new THREE.Group();
     const shade = new THREE.Mesh(
@@ -928,7 +951,7 @@ export class Game {
   private buildExpansionPlots(): void {
     // Every obstacle below sits inside its field rect with an edge margin
     // and clear of the entrance lane — nothing spills into the yard/lanes.
-    // Lv 3 — apple orchard field (west, outside the fence).
+    // Apple orchard field (west, outside the fence; $400 at the gate pad).
     for (const [x, z, scale, rot] of [
       [-22.3, 3.2, 1.05, 0.7],
       [-19.8, 4.6, 0.95, 2.4],
@@ -941,11 +964,12 @@ export class Game {
       this.scene.add(tree);
     }
     const orchardLock = this.makePlotLock(
-      FIELDS.apple.rect, '🔒 Lv 3 🍎', FIELDS.apple.entrance.x - 1.2, FIELDS.apple.entrance.z,
+      FIELDS.apple.rect, `🔒 🍎 $${PRODUCTS.apple.fieldPrice}`,
+      FIELDS.apple.entrance.x + 1.2, FIELDS.apple.entrance.z,
     );
     this.addProducer('apple', LAYOUT.appleCrate, 3200, DROP_AREA_CAPACITY, orchardLock);
 
-    // Lv 4 — cow pasture field (south, outside the fence).
+    // Cow pasture field (south, outside the fence; $900 at the gate pad).
     for (const [x, z, rot] of [
       [-11.0, 23.0, 0.5],
       [-6.0, 25.5, -0.7],
@@ -957,11 +981,12 @@ export class Game {
       this.scene.add(cow);
     }
     const pastureLock = this.makePlotLock(
-      FIELDS.milk.rect, '🔒 Lv 4 🥛', FIELDS.milk.entrance.x, FIELDS.milk.entrance.z + 1.2,
+      FIELDS.milk.rect, `🔒 🥛 $${PRODUCTS.milk.fieldPrice}`,
+      FIELDS.milk.entrance.x, FIELDS.milk.entrance.z - 1.2,
     );
     this.addProducer('milk', LAYOUT.milkCrate, 4200, DROP_AREA_CAPACITY, pastureLock);
 
-    // Lv 5 — pumpkin patch field (south, outside the fence).
+    // Pumpkin patch field (south, outside the fence; $1,800 at the gate pad).
     let seed = 777;
     const rand = () => {
       seed = (seed * 1103515245 + 12345) % 2147483648;
@@ -987,7 +1012,8 @@ export class Game {
       placedPumpkins++;
     }
     const pumpkinLock = this.makePlotLock(
-      FIELDS.pumpkin.rect, '🔒 Lv 5 🎃', FIELDS.pumpkin.entrance.x, FIELDS.pumpkin.entrance.z + 1.2,
+      FIELDS.pumpkin.rect, `🔒 🎃 $${PRODUCTS.pumpkin.fieldPrice}`,
+      FIELDS.pumpkin.entrance.x, FIELDS.pumpkin.entrance.z - 1.2,
     );
     this.addProducer('pumpkin', LAYOUT.pumpkinCrate, 5200, DROP_AREA_CAPACITY, pumpkinLock);
   }
@@ -1169,32 +1195,94 @@ export class Game {
   /* ----------------------------- Helpers ----------------------------- */
 
   private coopUnlocked(): boolean {
-    return this.save.level >= 2 || this.save.levels.coop > 0;
+    return this.fieldUnlocked('egg');
   }
 
-  private applyLevelUnlocks(showBanner: boolean): void {
-    if (this.save.level >= 2) this.save.levels.coop = 1;
+  /**
+   * Sync every field's visuals/access with paidFields: fence gaps,
+   * lock shades/signs, buy pads, producer bubbles, containers.
+   * seedStock gives freshly accessible producers a starting stock
+   * (initial load / purchase), not on every refresh.
+   */
+  private refreshFieldStates(seedStock = false): void {
     this.rebuildFence();
     if (this.coopLock) this.coopLock.visible = !this.coopUnlocked();
     if (this.eggBubble) {
       this.eggBubble.sprite.visible = this.coopUnlocked();
-      if (this.coopUnlocked() && this.eggStock === 0) this.eggStock = 3;
+      if (seedStock && this.coopUnlocked() && this.eggStock === 0) this.eggStock = 3;
       this.refreshEggBubble();
+    }
+    for (const [product, pad] of this.fieldPads) {
+      pad.visible = !this.fieldUnlocked(product);
     }
     if (this.containers.size > 0) this.refreshContainerDisplays();
     for (const producer of this.producers) {
-      const unlocked = this.save.level >= PRODUCTS[producer.product].unlockLevel;
+      const unlocked = this.fieldUnlocked(producer.product);
       producer.lockGroup.visible = !unlocked;
       producer.bubble.sprite.visible = unlocked;
-      if (unlocked && producer.stock === 0) producer.stock = 3;
+      if (seedStock && unlocked && producer.stock === 0) producer.stock = 3;
       this.refreshProducerBubble(producer);
     }
-    if (showBanner) {
-      const def = levelDefFor(this.save.level);
-      this.ui.showLevelBanner(def.level, def.title, def.unlockLabel);
-      const pos = this.player.group.position.clone();
-      pos.y = 2.4;
-      this.burst(pos, 0xffd43b, 22, 1.15);
+  }
+
+  /** Buy an extension field at its gate pad: gate opens permanently. */
+  private buyField(product: ProductId): void {
+    const def = PRODUCTS[product];
+    if (this.fieldUnlocked(product) || this.save.money < def.fieldPrice) return;
+    this.save.money -= def.fieldPrice;
+    this.save.paidFields[product] = true;
+    this.audio.upgrade();
+    const gate = FIELDS[product].entrance;
+    this.burst(new THREE.Vector3(gate.x, 2, gate.z), 0xffd43b, 22, 1.1);
+    this.ui.showBanner(
+      `${def.icon} ${def.fieldName} opened!`,
+      `Paid $${def.fieldPrice} · customers now order ${def.name.toLowerCase()}`,
+    );
+    this.refreshFieldStates(true);
+    this.persist();
+    this.refreshUi();
+    this.updateHint();
+  }
+
+  /**
+   * Hold-to-buy at a field gate pad, same pattern as forest lots.
+   * Insufficient funds is never a silent no-op: the pill label (see
+   * currentLotLabel) shows price vs money, plus a throttled float.
+   */
+  private updateFieldPurchases(deltaMs: number): void {
+    this.fieldBlockedTimerMs -= deltaMs;
+    const pos = this.player.group.position;
+    let target: ProductId | null = null;
+    for (const def of Object.values(PRODUCTS)) {
+      const pad = FIELDS[def.id].pad;
+      if (!pad || this.fieldUnlocked(def.id)) continue;
+      if (Math.hypot(pos.x - pad.x, pos.z - pad.z) < 1.5) target = def.id;
+    }
+    if (!target) {
+      if (this.gateHold?.kind === 'field') this.gateHold = null;
+      return;
+    }
+    const def = PRODUCTS[target];
+    if (this.save.money < def.fieldPrice) {
+      if (this.gateHold?.kind === 'field') this.gateHold = null;
+      if (this.fieldBlockedTimerMs <= 0) {
+        this.fieldBlockedTimerMs = 1800;
+        this.floatText(
+          new THREE.Vector3(pos.x, 3.4, pos.z),
+          `🔒 ${def.icon} ${def.fieldName} $${def.fieldPrice} — you have $${this.save.money}`,
+          '#c62828',
+        );
+        this.audio.denied();
+      }
+      return;
+    }
+    if (this.gateHold?.kind !== 'field' || this.gateHold.id !== target) {
+      this.gateHold = { kind: 'field', id: target, tMs: 0 };
+    }
+    this.gateHold.tMs += deltaMs;
+    if (this.gateHold.tMs >= COMBAT.gateHoldMs) {
+      this.gateHold = null;
+      this.buyField(target);
     }
   }
 
@@ -1205,7 +1293,12 @@ export class Game {
     if (newLevel > this.save.level) {
       this.save.level = newLevel;
       this.audio.upgrade();
-      this.applyLevelUnlocks(true);
+      // Levels grow demand only — fields are bought, never level-gated.
+      const def = levelDefFor(this.save.level);
+      this.ui.showLevelBanner(def.level, def.title, def.unlockLabel);
+      const pos = this.player.group.position.clone();
+      pos.y = 2.4;
+      this.burst(pos, 0xffd43b, 22, 1.15);
     }
     this.persist();
     this.refreshUi();
@@ -1561,14 +1654,16 @@ export class Game {
   /* ----------------------------- Customers ----------------------------- */
 
   private pickOrder(): { product: ProductId; qty: number } {
-    const available = Object.values(PRODUCTS).filter(
-      (p) => this.save.level >= p.unlockLevel && (p.id !== 'egg' || this.coopUnlocked()),
-    );
-    const totalWeight = available.reduce((sum, p) => sum + p.orderWeight, 0);
+    // Customers only order from paid fields (+ wheat). Farm level
+    // weights demand toward pricier goods; it never gates access.
+    const available = Object.values(PRODUCTS).filter((p) => this.fieldUnlocked(p.id));
+    const weightOf = (p: (typeof available)[number]) =>
+      p.orderWeight * (p.id === 'wheat' ? 1 : 1 + 0.18 * (this.save.level - 1));
+    const totalWeight = available.reduce((sum, p) => sum + weightOf(p), 0);
     let roll = Math.random() * totalWeight;
     let chosen = available[0];
     for (const product of available) {
-      roll -= product.orderWeight;
+      roll -= weightOf(product);
       if (roll <= 0) {
         chosen = product;
         break;
@@ -1782,7 +1877,7 @@ export class Game {
 
   private updateProducers(deltaMs: number): void {
     for (const producer of this.producers) {
-      if (this.save.level < PRODUCTS[producer.product].unlockLevel) continue;
+      if (!this.fieldUnlocked(producer.product)) continue;
       if (producer.stock < producer.stockCap) {
         producer.timerMs += deltaMs;
         while (producer.timerMs >= producer.produceMs && producer.stock < producer.stockCap) {
@@ -1796,7 +1891,7 @@ export class Game {
     const pos = this.player.group.position;
     const producer = this.producers.find(
       (candidate) =>
-        this.save.level >= PRODUCTS[candidate.product].unlockLevel &&
+        this.fieldUnlocked(candidate.product) &&
         candidate.stock > 0 &&
         Math.hypot(pos.x - candidate.x, pos.z - candidate.z) <= TUNING.eggs.pickupRadius,
     );
@@ -1878,7 +1973,7 @@ export class Game {
       container.displayItems = [];
       const def = PRODUCTS[container.product];
       const stock = this.save.counterStock[container.product];
-      const locked = this.save.level < def.unlockLevel;
+      const locked = !this.fieldUnlocked(def.id);
       container.lockGroup.visible = locked && stock <= 0;
       // Pile visibly grows with stock: up to 9 items in a 3x3 grid.
       const shown = stock <= 0 ? 0 : Math.min(9, 1 + Math.floor((stock - 1) / 4));
@@ -1896,7 +1991,7 @@ export class Game {
       }
       container.bubble.setText(
         locked && stock <= 0
-          ? `🔒 Lv ${def.unlockLevel} ${def.icon}`
+          ? `🔒 $${def.fieldPrice} ${def.icon}`
           : `${def.icon} ${stock}/${DROP_AREA_CAPACITY}${stock >= DROP_AREA_CAPACITY ? ' FULL' : ''}`,
       );
     }
@@ -2168,10 +2263,6 @@ export class Game {
   private buyUpgrade(id: UpgradeId): void {
     const def = UPGRADES.find((u) => u.id === id);
     if (!def) return;
-    if (id === 'coop' && this.save.level < 2) {
-      this.audio.denied();
-      return;
-    }
     const level = this.save.levels[id];
     const cost = upgradeCost(def, level);
     if (level >= def.maxLevel || this.save.money < cost) {
@@ -2185,13 +2276,6 @@ export class Game {
     pos.y = 2.2;
     this.burst(pos, 0xffa726);
 
-    if (id === 'coop') {
-      this.coopLock.visible = false;
-      this.eggBubble.sprite.visible = true;
-      this.eggStock = Math.max(this.eggStock, 3);
-      this.refreshEggBubble();
-      this.floatText(new THREE.Vector3(LAYOUT.coop.x, 4.6, LAYOUT.coop.z), '🐔 Coop unlocked!', '#e65100');
-    }
     this.persist();
     this.refreshUi();
     this.updateHint();
@@ -2253,8 +2337,9 @@ export class Game {
       this.refreshProducerBubble(producer);
     }
     this.refreshEggBubble();
-    // Level/XP reset with the run; fence, plots, and coop re-lock.
-    this.applyLevelUnlocks(false);
+    // Level/XP and paid fields reset with the run (no refunds);
+    // fence gaps close and every extension field re-locks.
+    this.refreshFieldStates(false);
     for (const tile of this.tiles) {
       tile.growth = 1;
       this.writeTileInstances(tile);
@@ -2328,6 +2413,12 @@ export class Game {
 
   /* ----------------------------- Hint ----------------------------- */
 
+  private cheapestUnpaidField() {
+    return Object.values(PRODUCTS)
+      .filter((def) => !this.fieldUnlocked(def.id))
+      .sort((a, b) => a.fieldPrice - b.fieldPrice)[0] ?? null;
+  }
+
   private updateHint(): void {
     const total = this.carryingTotal();
     const room = this.unloadRoom();
@@ -2350,6 +2441,9 @@ export class Game {
       hint = '🧺 Unloading — each good flies to its own container';
     } else if (total > 0) {
       hint = '🧺 Take goods to the containers (white ring) to unload';
+    } else if (this.cheapestUnpaidField() && this.save.money >= this.cheapestUnpaidField()!.fieldPrice) {
+      const def = this.cheapestUnpaidField()!;
+      hint = `🔒 ${def.icon} ${def.fieldName} $${def.fieldPrice} — stand on the gold pad at its gate to buy it`;
     } else if (stock > 0) {
       hint = `🧺 Containers stocked (${stock} goods) — customers are buying; harvest more 🌾`;
     } else {
@@ -2801,6 +2895,15 @@ export class Game {
 
   private currentLotLabel(): string | null {
     const pos = this.player.group.position;
+    // Unpaid field gate pad: price vs money, never a silent no-op.
+    for (const def of Object.values(PRODUCTS)) {
+      const pad = FIELDS[def.id].pad;
+      if (!pad || this.fieldUnlocked(def.id)) continue;
+      if (Math.hypot(pos.x - pad.x, pos.z - pad.z) > 2.6) continue;
+      return this.save.money >= def.fieldPrice
+        ? `🔒 ${def.icon} ${def.fieldName} — stand on the gold pad to buy ($${def.fieldPrice})`
+        : `🔒 ${def.icon} ${def.fieldName} $${def.fieldPrice} — you have $${this.save.money}`;
+    }
     for (const lot of this.lots) {
       const gateDist = Math.hypot(pos.x - lot.def.gate.x, pos.z - lot.def.gate.z);
       const inside =
@@ -2969,10 +3072,10 @@ export class Game {
     }
     if (holdingLot) {
       if (this.save.money < holdingLot.def.price) {
-        this.gateHold = null;
+        if (this.gateHold?.kind === 'lot') this.gateHold = null;
       } else {
-        if (this.gateHold?.lotId !== holdingLot.def.id) {
-          this.gateHold = { lotId: holdingLot.def.id, tMs: 0 };
+        if (this.gateHold?.kind !== 'lot' || this.gateHold.id !== holdingLot.def.id) {
+          this.gateHold = { kind: 'lot', id: holdingLot.def.id, tMs: 0 };
         }
         this.gateHold.tMs += deltaMs;
         if (this.gateHold.tMs >= COMBAT.gateHoldMs) {
@@ -2988,7 +3091,7 @@ export class Game {
           this.refreshUi();
         }
       }
-    } else {
+    } else if (this.gateHold?.kind === 'lot') {
       this.gateHold = null;
     }
 
@@ -3235,7 +3338,7 @@ export class Game {
       case 'truck': return { x: LAYOUT.sellZone.x, z: LAYOUT.sellZone.z };
       case 'cashPad': return { x: LAYOUT.cashPad.x, z: LAYOUT.cashPad.z };
       case 'stall': return { x: LAYOUT.stall.x - 1.5, z: LAYOUT.stall.z };
-      case 'coop': return { x: LAYOUT.eggCrate.x, z: LAYOUT.eggCrate.z };
+      case 'coop': return { x: FIELDS.egg.pad!.x, z: FIELDS.egg.pad!.z };
       case 'forestGate': return { x: FOREST_LOTS[0].gate.x, z: FOREST_LOTS[0].gate.z };
       case 'forge': return { x: LAYOUT.forge.x, z: LAYOUT.forge.z + 1.8 };
       default: return { x: pos.x, z: pos.z };
@@ -3250,7 +3353,7 @@ export class Game {
       case 'sell': return this.counterStockTotal() > 0 || this.save.customersServed > 0 || this.cashPileValue > 0 || this.pendingCash > 0;
       case 'cash': return this.save.money > 0 || this.save.totalEarned > 0;
       case 'upgrade': return Object.values(this.save.levels).some((level) => level > 0);
-      case 'level2': return this.save.level >= 2;
+      case 'buyfield': return this.fieldUnlocked('egg');
       case 'forest':
         return this.save.resources.wood > 0 || this.save.lots[FOREST_LOTS[0].id] !== 'locked';
       case 'craft': return this.save.ownedWeapons.length > 1;
@@ -3348,6 +3451,7 @@ export class Game {
       this.updateSelling(deltaSec * 1000);
       this.updateCashCollection();
       this.updateCustomers(deltaSec);
+      this.updateFieldPurchases(deltaSec * 1000);
       this.updateForest(deltaSec);
 
       this.spawnTimerMs -= deltaSec * 1000;

@@ -370,7 +370,7 @@ export class GameUi {
   }
 
   showLevelBanner(level: number, title: string, unlockLabel: string): void {
-    this.showBanner(`⭐ Level ${level} — ${title}!`, `Unlocked: ${unlockLabel} · farm expanded`);
+    this.showBanner(`⭐ Level ${level} — ${title}!`, unlockLabel);
   }
 
   showBanner(title: string, sub: string): void {
@@ -462,7 +462,6 @@ export class GameUi {
 
     const anyAffordable = UPGRADES.some((def) => {
       const level = state.levels[def.id];
-      if (def.id === 'coop' && state.level < 2) return false;
       return level < def.maxLevel && state.money >= upgradeCost(def, level);
     });
     this.upgradeBtn.classList.toggle('has-badge', anyAffordable && !this.panelOpen && !this.settingsOpen && !this.craftOpen);
@@ -519,15 +518,14 @@ export class GameUi {
         <div class="upgrade-icon">${def.icon}</div>
         <div class="upgrade-info">
           <span class="upgrade-name">${def.name}</span>
-          <span class="upgrade-level">${def.id === 'coop' && state.level < 2 ? 'LOCKED' : maxed && def.maxLevel === 1 ? 'OWNED' : `Lv ${level}${maxed ? ' MAX' : ''}`}</span>
+          <span class="upgrade-level">Lv ${level}${maxed ? ' MAX' : ''}</span>
           <div class="upgrade-desc">${def.description}</div>
         </div>
       `;
       const btn = document.createElement('button');
       btn.className = 'buy-btn' + (maxed ? ' maxed' : '');
-      const levelLocked = def.id === 'coop' && state.level < 2;
-      btn.textContent = maxed ? '✓ Done' : levelLocked ? '🔒 Lv 2' : `$${cost}`;
-      btn.disabled = maxed || levelLocked || state.money < cost;
+      btn.textContent = maxed ? '✓ Done' : `$${cost}`;
+      btn.disabled = maxed || state.money < cost;
       btn.addEventListener('click', () => this.callbacks.onBuy(def.id));
       row.appendChild(btn);
       this.rowsEl.appendChild(row);

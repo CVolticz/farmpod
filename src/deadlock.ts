@@ -29,9 +29,10 @@ export interface DeadlockState {
 
 /**
  * Upgrades that can actually unblock a full backpack: more capacity.
- * Product unlocks now come from farm level (XP needs sales, which a full
- * backpack of unwanted goods can't make), and speed/price/harvest upgrades
- * don't help when you can't carry or sell anything.
+ * Buying an extension field never unblocks a full backpack (its goods
+ * still need container room), an unpaid field is never required to
+ * progress — wheat + containers always suffice — and speed/price/
+ * harvest upgrades don't help when you can't carry or sell anything.
  */
 const HELPFUL_UPGRADES: UpgradeId[] = ['backpack'];
 

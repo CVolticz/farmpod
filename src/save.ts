@@ -1,7 +1,7 @@
 import {
   FOREST_LOTS,
-  LEVELS,
   MAX_LEVEL,
+  PRODUCTS,
   UPGRADES,
   WEAPONS,
   levelForXp,
@@ -34,6 +34,9 @@ export interface SaveState {
   quality: QualitySetting;
   /** Goods unloaded into each product's market container (100 max each). */
   counterStock: Record<ProductId, number>;
+  /** Extension fields bought at their gate pads (wheat is always open).
+   *  Field access is pay-to-access; farm level never gates a field. */
+  paidFields: Record<ProductId, boolean>;
   tutorialStep: number;
   tutorialDone: boolean;
   seenHints: string[];
@@ -51,6 +54,34 @@ function sanitizeCounterStock(raw: unknown): Record<ProductId, number> {
     stock[product] = Math.max(0, Math.min(100, n));
   }
   return stock;
+}
+
+/** Old saves unlocked fields by farm level (egg Lv2 … pumpkin Lv5, or a
+ *  bought coop upgrade). Those players keep access: treat every field
+ *  they had reached as already paid, so nobody loses progress. */
+const LEGACY_UNLOCK_LEVEL: Record<ProductId, number> = {
+  wheat: 1, egg: 2, apple: 3, milk: 4, pumpkin: 5,
+};
+
+function sanitizePaidFields(
+  raw: unknown,
+  legacyLevel: number,
+  legacyCoopBought: boolean,
+): Record<ProductId, boolean> {
+  const paid = {} as Record<ProductId, boolean>;
+  const hasPaid = !!raw && typeof raw === 'object';
+  for (const product of Object.keys(PRODUCTS) as ProductId[]) {
+    if (PRODUCTS[product].fieldPrice <= 0) {
+      paid[product] = true; // wheat is free/open from the start
+    } else if (hasPaid) {
+      paid[product] = (raw as Record<string, unknown>)[product] === true;
+    } else {
+      paid[product] =
+        legacyLevel >= LEGACY_UNLOCK_LEVEL[product] ||
+        (product === 'egg' && legacyCoopBought);
+    }
+  }
+  return paid;
 }
 
 export function defaultSave(): SaveState {
@@ -72,6 +103,7 @@ export function defaultSave(): SaveState {
     lotClearedIds: {},
     quality: 'auto',
     counterStock: { wheat: 0, egg: 0, apple: 0, milk: 0, pumpkin: 0 },
+    paidFields: { wheat: true, egg: false, apple: false, milk: false, pumpkin: false },
     tutorialStep: 0,
     tutorialDone: false,
     seenHints: [],
@@ -102,11 +134,11 @@ export function loadSave(): SaveState {
         ? Math.min(MAX_LEVEL, Math.max(1, Math.floor(parsed.level)))
         : levelForXp(xp);
     level = Math.max(level, levelForXp(xp));
-    // Saves from before the level system: a bought coop means Lv 2 reached.
-    if (levels.coop > 0 && level < 2) {
-      level = 2;
-      xp = Math.max(xp, LEVELS[1].xpRequired);
-    }
+    // Legacy saves: the old coop upgrade / level-unlocked fields migrate
+    // to paidFields below (access kept, nothing re-charged).
+    const legacyCoopBought =
+      typeof (parsed.levels as Record<string, unknown> | undefined)?.coop === 'number' &&
+      ((parsed.levels as Record<string, number>).coop ?? 0) > 0;
     return {
       money: typeof parsed.money === 'number' ? Math.max(0, Math.floor(parsed.money)) : 0,
       levels,
@@ -148,6 +180,7 @@ export function loadSave(): SaveState {
           : {},
       quality: parsed.quality === 'high' || parsed.quality === 'low' ? parsed.quality : 'auto',
       counterStock: sanitizeCounterStock(parsed.counterStock),
+      paidFields: sanitizePaidFields(parsed.paidFields, level, legacyCoopBought),
       tutorialStep:
         typeof parsed.tutorialStep === 'number' ? Math.max(0, Math.floor(parsed.tutorialStep)) : 0,
       tutorialDone: parsed.tutorialDone === true,

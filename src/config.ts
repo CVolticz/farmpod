@@ -16,10 +16,15 @@ export interface ProductDef {
   pricePerUpgradeLevel: number;
   /** Inclusive [min, max] quantity a customer orders. */
   orderQty: [number, number];
-  /** Relative chance a customer orders this (once unlocked). */
+  /** Relative chance a customer orders this (once its field is bought).
+   *  Higher farm levels weight pricier products up — see pickOrder. */
   orderWeight: number;
-  /** Farm level that unlocks this product (and its plot/producer). */
-  unlockLevel: number;
+  /** Cash price to buy this product's extension field at its gate pad.
+   *  Wheat is free/open from the start; the rest are pay-to-access —
+   *  farm level never gates a field. */
+  fieldPrice: number;
+  /** Extension field name shown on its gate sign / buy feedback. */
+  fieldName: string;
 }
 
 export const PRODUCTS: Record<ProductId, ProductDef> = {
@@ -31,7 +36,8 @@ export const PRODUCTS: Record<ProductId, ProductDef> = {
     pricePerUpgradeLevel: 1,
     orderQty: [6, 12],
     orderWeight: 46,
-    unlockLevel: 1,
+    fieldPrice: 0,
+    fieldName: 'Wheat field',
     // Harvested by walking through the wheat field — no producer timer.
   },
   egg: {
@@ -42,7 +48,8 @@ export const PRODUCTS: Record<ProductId, ProductDef> = {
     pricePerUpgradeLevel: 3,
     orderQty: [2, 4],
     orderWeight: 28,
-    unlockLevel: 2,
+    fieldPrice: 150,
+    fieldName: 'Chicken coop field',
   },
   apple: {
     id: 'apple',
@@ -52,7 +59,8 @@ export const PRODUCTS: Record<ProductId, ProductDef> = {
     pricePerUpgradeLevel: 4,
     orderQty: [3, 5],
     orderWeight: 22,
-    unlockLevel: 3,
+    fieldPrice: 400,
+    fieldName: 'Apple orchard field',
   },
   milk: {
     id: 'milk',
@@ -62,7 +70,8 @@ export const PRODUCTS: Record<ProductId, ProductDef> = {
     pricePerUpgradeLevel: 5,
     orderQty: [2, 4],
     orderWeight: 18,
-    unlockLevel: 4,
+    fieldPrice: 900,
+    fieldName: 'Cow pasture field',
   },
   pumpkin: {
     id: 'pumpkin',
@@ -72,74 +81,57 @@ export const PRODUCTS: Record<ProductId, ProductDef> = {
     pricePerUpgradeLevel: 7,
     orderQty: [2, 3],
     orderWeight: 14,
-    unlockLevel: 5,
+    fieldPrice: 1800,
+    fieldName: 'Pumpkin patch field',
   },
 };
-
-export interface FarmBounds {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-}
 
 export interface LevelDef {
   level: number;
   /** Cumulative XP required to reach this level. */
   xpRequired: number;
   title: string;
-  unlockProduct?: ProductId;
+  /** Banner line shown on reaching this level. Levels grow customer
+   *  demand for pricier goods; they do NOT unlock fields — extension
+   *  fields are bought with cash at their gate pads (fieldPrice). */
   unlockLabel: string;
-  /** Overall farm extent at this level (yard + fields unlocked so far).
-   *  The yard fence itself is fixed; fields attach outside it and open
-   *  at their unlock level — see FIELDS in Game.ts. */
-  bounds: FarmBounds;
 }
 
 /**
- * Level table: XP thresholds, product unlocks, and farm expansion.
- * Add a row (plus a producer/plot in Game.ts) to extend the game.
+ * Level table: XP thresholds and titles. Add a row to extend
+ * progression; add a product/field via PRODUCTS (fieldPrice) plus a
+ * field/producer in Game.ts.
  */
 export const LEVELS: LevelDef[] = [
   {
     level: 1,
     xpRequired: 0,
     title: 'Starter Farm',
-    unlockProduct: 'wheat',
-    unlockLabel: '🌾 Wheat field',
-    bounds: { minX: -24, maxX: 14, minZ: -18, maxZ: 18 }, // yard + wheat field (west)
+    unlockLabel: '🌾 Wheat field is open — buy extension fields at their gate pads',
   },
   {
     level: 2,
     xpRequired: 60,
     title: 'Chicken Keeper',
-    unlockProduct: 'egg',
-    unlockLabel: '🥚 Chicken coop field (east gate)',
-    bounds: { minX: -24, maxX: 23, minZ: -18, maxZ: 18 }, // + coop field (east)
+    unlockLabel: 'Customer demand grows — 🥚 coop field is $150 at the east gate',
   },
   {
     level: 3,
     xpRequired: 170,
     title: 'Orchard Grower',
-    unlockProduct: 'apple',
-    unlockLabel: '🍎 Apple orchard field (west gate)',
-    bounds: { minX: -24, maxX: 23, minZ: -18, maxZ: 18 }, // + orchard field (west)
+    unlockLabel: 'Customer demand grows — 🍎 orchard field is $400 at the west gate',
   },
   {
     level: 4,
     xpRequired: 340,
     title: 'Dairy Farmer',
-    unlockProduct: 'milk',
-    unlockLabel: '🥛 Cow pasture field (south gate)',
-    bounds: { minX: -24, maxX: 23, minZ: -18, maxZ: 29 }, // + pasture field (south)
+    unlockLabel: 'Customer demand grows — 🥛 pasture field is $900 at the south gate',
   },
   {
     level: 5,
     xpRequired: 580,
     title: 'Harvest Master',
-    unlockProduct: 'pumpkin',
-    unlockLabel: '🎃 Pumpkin patch field (south gate)',
-    bounds: { minX: -24, maxX: 23, minZ: -18, maxZ: 29 }, // + pumpkin field (south)
+    unlockLabel: 'Customer demand grows — 🎃 pumpkin field is $1,800 at the south gate',
   },
 ];
 
@@ -163,7 +155,7 @@ export function xpToNextLevel(xp: number): number | null {
   return next ? next.xpRequired - xp : null;
 }
 
-export type UpgradeId = 'backpack' | 'boots' | 'harvester' | 'prices' | 'coop';
+export type UpgradeId = 'backpack' | 'boots' | 'harvester' | 'prices';
 
 export interface UpgradeDef {
   id: UpgradeId;
@@ -212,15 +204,6 @@ export const UPGRADES: UpgradeDef[] = [
     baseCost: 140,
     costGrowth: 1.9,
     maxLevel: 12,
-  },
-  {
-    id: 'coop',
-    name: 'Unlock Chicken Coop',
-    icon: '🐔',
-    description: 'Reach Lv 2 to unlock — hens lay eggs customers pay $9+ for',
-    baseCost: 300,
-    costGrowth: 1,
-    maxLevel: 1,
   },
 ];
 
@@ -449,7 +432,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
   { id: 'sell', text: '🧺 Stand in the white ring to unload at the containers — each bin holds 100 units, no customer needed', target: 'truck' },
   { id: 'cash', text: '💰 Walk over the cash pile to collect your money', target: 'cashPad' },
   { id: 'upgrade', text: '⬆️ Open Upgrades and buy your first upgrade', target: 'stall' },
-  { id: 'level2', text: '⭐ Keep selling to reach Lv 2 and unlock eggs', target: 'coop' },
+  { id: 'buyfield', text: '🥚 Save $150, then stand on the gold pad at the east gate to buy the chicken coop field', target: 'coop' },
   { id: 'forest', text: '🌲 Open the East Woods gate and chop some wood', target: 'forestGate' },
   { id: 'craft', text: '⚒️ Craft a better weapon at the forge', target: 'forge' },
 ];

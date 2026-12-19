@@ -18,8 +18,8 @@ external art or audio assets. Progress saves to `localStorage`.
   cleared swath regrows over time.
 - **Stand in the white ring** to unload at the market containers — one
   designated container per product in an angled row (🌾 wheat bin, 🥚 egg
-  crates, 🍎 apple crate, 🥛 milk rack, 🎃 pumpkin pile; locked ones open
-  as you level up). Unloading is unconditional: each good flies to its own
+  crates, 🍎 apple crate, 🥛 milk rack, 🎃 pumpkin pile; a container's
+  price tag clears once you buy its field). Unloading is unconditional: each good flies to its own
   container in parallel batches whether or not a customer wants it yet,
   and stock visibly piles up under an icon + count label. Each container
   holds **100 units** (`DROP_AREA_CAPACITY` in `src/config.ts`); customers
@@ -30,34 +30,38 @@ external art or audio assets. Progress saves to `localStorage`.
   walk over it to collect.
 - Spend cash in **⬆ Upgrades**: taller stack, faster boots, wider harvester,
   and better prices.
-- **Level up** by selling (+2 XP per item, +12 XP per completed order).
-  Each level opens a new producer field outside the yard fence:
+- **Buy extension fields** with cash — fields are pay-to-access, never
+  level-gated. Stand on the gold pad inside the yard by a field's gate to
+  buy it open permanently (same hold-to-buy as forest lots):
 
-  | Level | XP | Unlock |
+  | Field | Price | Gate |
   | --- | --- | --- |
-  | 1 | 0 | 🌾 Wheat field |
-  | 2 | 60 | 🥚 Chicken coop field (east gate) |
-  | 3 | 170 | 🍎 Apple orchard field (west gate) |
-  | 4 | 340 | 🥛 Cow pasture field (south gate) |
-  | 5 | 580 | 🎃 Pumpkin patch field (south gate) |
+  | 🌾 Wheat field | free | west |
+  | 🥚 Chicken coop field | $150 | east |
+  | 🍎 Apple orchard field | $400 | west |
+  | 🥛 Cow pasture field | $900 | south |
+  | 🎃 Pumpkin patch field | $1,800 | south |
+
+  Customers only order products from fields you own. **Level up** by
+  selling (+2 XP per item, +12 XP per completed order) — levels grow
+  customer demand for pricier goods, but they don't unlock fields.
 
   The barn, forge, market containers, cash pad and customer queue live in a
   roomy central **yard** inside a continuous perimeter fence. Extension
-  **fields attach directly outside that fence** (wheat west from the start;
-  coop, orchard, pasture and pumpkin fields as you level), sharing the yard
-  fence as their inner edge with a gate in it — locked fields are shaded
-  with a "Lv N" sign until you reach that level, each field's obstacles stay
-  inside its own fence, and an outer property-boundary fence encloses the
-  whole farm. Gates are the only way in or out of any area.
+  **fields attach directly outside that fence**, sharing the yard fence as
+  their inner edge with a gate in it — unpaid fields are shaded with a
+  price sign at the gate, each field's obstacles stay inside its own
+  fence, and an outer property-boundary fence encloses the whole farm.
+  Gates are the only way in or out of any area.
 - Watch the **🎒 FULL** indicator: if your backpack is full of goods nobody
   in line wants, there's no cash to collect, and you can't afford a bigger
   stack, the run ends — restart fresh from the Game Over screen.
 - **⚙️ Settings** also has a **Restart** button (with confirmation). Restarting
-  resets money, backpack, upgrades, level/XP and progress, but keeps your
-  joystick side and mute settings.
+  resets money, backpack, upgrades, level/XP, bought fields (no refunds)
+  and progress, but keeps your joystick side and mute settings.
 - New players get a **step-by-step quest guide** (banner + bouncing arrow on
   the target, Skip button) covering moving, harvesting, selling, upgrades,
-  leveling, forest lots and crafting.
+  buying your first field, forest lots and crafting.
 - **🌲 Forest lots** sit beyond the fields behind fenced gates (East Woods
   $150, North Pines $600, Wolf Hollow $1,500). Stand on the gold pad at a
   gate to buy it open, then clear it: chop trees, mine rocks (some hold
@@ -133,15 +137,15 @@ not the call sites.
 
 ### Add a new product
 
-1. Add it to `PRODUCTS` in `src/config.ts` (price, order quantity/weight, and
-   the `unlockLevel` at which it becomes available), plus a `LEVELS` row if
-   it needs a new level/expansion.
+1. Add it to `PRODUCTS` in `src/config.ts` (price, order quantity/weight,
+   and the `fieldPrice` cash price of its extension field), plus a field
+   rectangle + gate pad in `FIELDS` in `Game.ts`.
 2. Give it a model in `createItem()` in `src/game/models.ts` (used for the
    carry stack and fly-to-container animation).
 3. Give it a source: either a harvestable field or a producer like the egg
    crate in `Game.ts` (`updateEggs` is the template), and call
    `addToStack(productId)` when the player collects it.
-4. Customers will start ordering it automatically (weighted by `orderWeight`).
+4. Customers order it once its field is bought (weighted by `orderWeight`).
 
 ### Add a new upgrade
 
