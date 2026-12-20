@@ -723,6 +723,72 @@ export function createProductContainer(product: ProductId): THREE.Group {
   return group;
 }
 
+
+/**
+ * Market TABLE station for one product — a wooden table with a striped
+ * cloth runner, the product's designated bin/crate on top, and a sign
+ * post naming the product. Placed beside that product's field gate;
+ * customers queue in front (+Z local), stock piles on the tabletop.
+ */
+export function createMarketTable(product: ProductId, label: string): THREE.Group {
+  const group = new THREE.Group();
+  group.userData.product = product;
+  const wood = 0xb07a3f;
+  const darkWood = 0x8a5a2b;
+  // Tabletop + apron + legs (long axis = local X, front = +Z).
+  group.add(box(2.5, 0.16, 1.25, wood, 0, 1.02, 0));
+  group.add(box(2.3, 0.22, 1.05, darkWood, 0, 0.86, 0));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    group.add(box(0.16, 0.95, 0.16, darkWood, 1.08 * sx, 0.48, 0.46 * sz));
+  }
+  group.add(box(2.2, 0.1, 0.9, 0x96652f, 0, 0.28, 0)); // low shelf
+  // Striped cloth runner down the middle.
+  const clothColors: Record<ProductId, number> = {
+    wheat: 0xf2c14e, egg: 0x29b6f6, apple: 0xe53935, milk: 0x42a5f5,
+    pumpkin: 0xfb8c00, corn: 0xffd43b, berry: 0x5e35b1, honey: 0xffa000,
+    flower: 0xec407a,
+  };
+  group.add(box(2.54, 0.05, 0.62, clothColors[product], 0, 1.12, 0));
+  group.add(box(2.54, 0.05, 0.14, 0xfff8e7, 0, 1.13, 0.36));
+  group.add(box(2.54, 0.05, 0.14, 0xfff8e7, 0, 1.13, -0.36));
+  // The product's designated bin sits on the left half of the table;
+  // loose stock piles on the right half (added by Game.ts).
+  const bin = createProductContainer(product);
+  bin.scale.setScalar(0.52);
+  bin.position.set(-0.72, 1.1, 0);
+  group.add(bin);
+  // Sign post at the back-left corner naming the product.
+  const sign = new THREE.Group();
+  sign.position.set(-1.35, 0, -0.42);
+  sign.add(mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.3, 8), 0x7c5225, 0, 1.15, 0));
+  sign.add(box(1.5, 0.62, 0.09, darkWood, 0.28, 2.18, 0));
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#fff3d6';
+    ctx.fillRect(0, 0, 512, 192);
+    ctx.strokeStyle = '#8a5a2b';
+    ctx.lineWidth = 14;
+    ctx.strokeRect(7, 7, 498, 178);
+    ctx.fillStyle = '#4e342e';
+    ctx.font = '900 74px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 256, 100);
+  }
+  const face = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.42, 0.54),
+    new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(canvas), roughness: 0.85 }),
+  );
+  face.position.set(0.28, 2.18, 0.055);
+  face.castShadow = true;
+  sign.add(face);
+  group.add(sign);
+  return group;
+}
+
 /* ------------------------------- Nature / fences ------------------------------- */
 
 export function createTree(scale = 1): THREE.Group {

@@ -1,8 +1,9 @@
 # FarmPod 🌾
 
 A 3D mobile farm tycoon game: run through the wheat field to harvest bales,
-stack them in a wobbling tower on your back, unload them into designated
-market containers for queued customers, collect the cash pile, and buy upgrades.
+stack them in a wobbling tower on your back, unload them at the market
+table beside each field for the customers queued there, collect the cash
+pile beside the table, and buy upgrades.
 
 Built with **Three.js + TypeScript + Vite**, wrapped for iOS/Android with
 **Capacitor**. All models are chunky low-poly primitives built in code — no
@@ -16,41 +17,37 @@ external art or audio assets. Progress saves to `localStorage`.
   applies immediately and is saved.
 - **Run through the wheat field** (through the yard's west gate) to harvest it. Bales stack on your back; the
   cleared swath regrows over time.
-- **Stand in the white ring** to unload at the market containers — one
-  designated container per product in two angled rows (east: 🌾 wheat bin,
-  🥚 egg crates, 🍎 apple crate, 🥛 milk rack, 🎃 pumpkin pile; west:
-  🌽 corn crib, 🫐 berry crates, 🍯 honey rack, 🌻 flower stand — unload
-  in either white ring; a container's
-  price tag clears once you buy its field). Unloading is unconditional: each good flies to its own
-  container in parallel batches whether or not a customer wants it yet,
-  and stock visibly piles up under an icon + count label. Each container
-  holds **100 units** (`DROP_AREA_CAPACITY` in `src/config.ts`); customers
-  buy from the matching container, even while you're off harvesting.
-  Producer stockpiles also hold 100 units. Backpack carry capacity is
-  separate and upgradeable.
-- When an order is done, payment appears as a **cash pile on the green pad** —
-  walk over it to collect.
-- **Each container is a station with its own customer queue.** Customers
-  order a product, walk to that product's station, and line up in its lane
-  (east-row stations queue westward, west-row eastward) — no more one
-  central line. Buying a field opens its station: buy the 🥚 coop and egg
-  customers start lining up at the egg station. Each lane holds 3; total
-  footfall grows with every station you open. Stations serve their lane
-  fronts in parallel.
+- **Each product sells at a market table beside its own field** — a wooden
+  table with a sign and the product's bin on top, right by that field's
+  gate (🌾 wheat table by the wheat field, 🥚 egg table by the coop, …).
+  Stand in the white ring at the matching table to unload: unloading is
+  unconditional, goods fly onto the table in parallel batches whether or
+  not a customer wants them yet, and stock visibly piles up on the
+  tabletop under an icon + count label. Each table holds **100 units**
+  (`DROP_AREA_CAPACITY` in `src/config.ts`); producer stockpiles also
+  hold 100. Backpack carry capacity is separate and upgradeable. A locked
+  field's table sits covered with a price tag until you buy the field.
+- **Customers line up at the table for what they want.** Order wheat and
+  they queue in front of the wheat table; buy the 🥚 coop and egg
+  customers start lining up at the egg table — no central market row.
+  Each lane holds 3; total footfall grows with every table you open, and
+  tables serve their lane fronts in parallel, even while you're off
+  harvesting. When an order is done, payment appears as a **cash pile on
+  the green pad beside that table** — walk over it to collect.
 - Spend cash in **⬆ Upgrades**: taller stack, faster boots, wider harvester,
   and better prices. The panel also has **🤖 Helpers** — automation NPCs
   (teal shirts, straw hats) who walk from fields/producers carrying goods
-  to the matching station and collect station cash from the pad into your
+  to the matching table and collect cash from the table pads into your
   balance, routing through field gates. Hire up to 8 helpers ($500,
   ×1.8 each), upgrade their speed (+10%/level, $300) and carry capacity
-  (+4/level, $250). A maxed crew keeps every station stocked and the cash
+  (+4/level, $250). A maxed crew keeps every table stocked and the cash
   collected with no player carrying — the endgame is a **fully automated
   farm** while you explore and set up more stations.
 - The panel also has **🌻 Placeables** — items you buy
   and place on glowing pads in **cleared forest lots** (3 pads per lot):
   💦 Sprinkler (+producer/wheat regrowth speed), 🧑‍🌾 Scarecrow (+sell
   prices), 🐝 Beehive (passive honey stock, or small income before the
-  meadow), 📦 Storage Shed (+container capacity), 🪴 Greenhouse
+  meadow), 📦 Storage Shed (+table capacity), 🪴 Greenhouse
   (+producer stockpile capacity), 🌬️ Windmill (+customer patience, faster
   arrivals). Effects stack with caps; prices rise per item of the same
   type. Pick an item in the panel, then walk to a pad and stand on it.
@@ -74,13 +71,15 @@ external art or audio assets. Progress saves to `localStorage`.
   selling (+2 XP per item, +12 XP per completed order) — levels grow
   customer demand for pricier goods, but they don't unlock fields.
 
-  The barn, forge, market containers, cash pad and customer queue live in a
-  roomy central **yard** inside a continuous perimeter fence. Extension
-  **fields attach directly outside that fence**, sharing the yard fence as
-  their inner edge with a gate in it — unpaid fields are shaded with a
-  price sign at the gate, each field's obstacles stay inside its own
-  fence, and an outer property-boundary fence encloses the whole farm.
-  Gates are the only way in or out of any area.
+  The farm is **big**: a 40×52 central **yard** inside a continuous
+  perimeter fence, with wide dirt lanes, the barn and forge spread out,
+  and market tables + queues around the perimeter by their fields.
+  Extension **fields attach directly outside that fence**, spaced along
+  it with gaps between plots, sharing the yard fence as their inner edge
+  with a gate in it — unpaid fields are shaded with a price sign at the
+  gate, each field's obstacles stay inside its own fence, and an outer
+  property-boundary fence encloses the whole farm. Gates are the only
+  way in or out of any area.
 - Watch the **😠 angry gauge** (top right): customers waiting past a short
   grace period fill it gradually, and one leaving unserved jumps it up.
   It fills slowly at first and faster every farm level. Completing orders
@@ -181,12 +180,13 @@ not the call sites.
    and the `fieldPrice` cash price of its extension field), plus a field
    rectangle + gate pad in `FIELDS` in `Game.ts`.
 2. Give it a model in `createItem()` in `src/game/models.ts` (used for the
-   carry stack and fly-to-container animation).
+   carry stack and fly-to-table animation).
 3. Give it a source: either a harvestable field or a producer like the egg
    crate in `Game.ts` (`updateEggs` is the template), and call
    `addToStack(productId)` when the player collects it.
 4. Customers order it once its field is bought (weighted by `orderWeight`),
-   and queue at its station container automatically. Helpers haul it
+   and queue at its table automatically (add a table spot in
+   `LAYOUT.tables`). Helpers haul it
    automatically too — they route yard ↔ field through the field's gate.
 
 ### Roadmap: farms outside the perimeter
@@ -196,8 +196,8 @@ while the player explores to set up **more stations and whole farm plots
 outside the current perimeter**. The systems are built to extend that way:
 
 - A **station** is just: a product in `PRODUCTS`, a field rect + gate in
-  `FIELDS`, a producer crate (or harvestable field), a container spot in
-  `LAYOUT.containers`, and its queue lane — lanes, serving, the angry
+  `FIELDS`, a producer crate (or harvestable field), a table spot in
+  `LAYOUT.tables` beside its gate, and its queue lane — lanes, serving, the angry
   gauge, and helper hauling all key off the product id, not hard-coded
   positions.
 - **Helper routing** is area-based (yard ↔ a product's field, always via

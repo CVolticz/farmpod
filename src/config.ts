@@ -327,7 +327,7 @@ export const PLACEABLES: PlaceableDef[] = [
     id: 'storageShed',
     name: 'Storage Shed',
     icon: '📦',
-    description: '+50 capacity in every market container (max +200)',
+    description: '+50 capacity at every market table (max +200)',
     baseCost: 1000,
     costGrowth: 1.6,
   },
@@ -399,7 +399,7 @@ export const DROP_AREA_CAPACITY = 100;
 
 export const TUNING = {
   player: {
-    baseSpeed: 5.7, // world units / sec (roomier farm, longer lanes)
+    baseSpeed: 6.6, // world units / sec (bigger farm, longer lanes)
     speedPerBootsLevel: 0.12,
     baseCapacity: 10,
     capacityPerBackpackLevel: 6,
@@ -438,7 +438,7 @@ export const TUNING = {
     maxCustomersCap: 16,
     spawnIntervalMs: 3000,
     patienceMs: 60000,
-    walkSpeed: 2.6,
+    walkSpeed: 3.2, // farther tables on the bigger farm
   },
 } as const;
 
@@ -563,7 +563,7 @@ export const HELPER_UPGRADES: HelperUpgradeDef[] = [
     id: 'hire',
     name: 'Hire Helper',
     icon: '🤖',
-    description: 'A helper hauls goods from fields to stations and collects cash',
+    description: 'A helper hauls goods from fields to their tables and collects cash',
     baseCost: 500,
     costGrowth: 1.8,
     maxLevel: 8,
@@ -589,7 +589,7 @@ export const HELPER_UPGRADES: HelperUpgradeDef[] = [
 ];
 
 export const HELPERS = {
-  baseSpeed: 3.6, // world units / sec (player base is 5.7)
+  baseSpeed: 4.4, // world units / sec (player base is 6.6)
   speedPerLevel: 0.1,
   baseCarry: 6,
   carryPerLevel: 4,
@@ -704,10 +704,10 @@ export const FOREST_LOTS: ForestLotDef[] = [
     id: 'east-woods',
     name: 'East Woods',
     price: 150,
-    center: { x: 20.5, z: 0 }, // attaches to yard east fence (x=14)
-    width: 13,
-    depth: 12,
-    gate: { x: 14, z: 0 }, // gate in the shared yard fence
+    center: { x: 27, z: -1 }, // attaches to yard east fence (x=20)
+    width: 14,
+    depth: 14,
+    gate: { x: 20, z: -1 }, // gate in the shared yard fence
     trees: 5, rocks: 2, ironRocks: 0, branches: 3,
     creatures: [{ type: 'boar', count: 1 }],
     toughness: 1,
@@ -717,10 +717,10 @@ export const FOREST_LOTS: ForestLotDef[] = [
     id: 'north-pines',
     name: 'North Pines',
     price: 600,
-    center: { x: 12, z: -23.5 }, // attaches to yard north fence (z=-18)
+    center: { x: 17, z: -33 }, // attaches to yard north fence (z=-26)
     width: 14,
-    depth: 11,
-    gate: { x: 12, z: -18 },
+    depth: 14,
+    gate: { x: 15, z: -26 },
     trees: 8, rocks: 4, ironRocks: 2, branches: 4,
     creatures: [{ type: 'boar', count: 2 }, { type: 'wolf', count: 1 }],
     toughness: 1.5,
@@ -730,10 +730,10 @@ export const FOREST_LOTS: ForestLotDef[] = [
     id: 'wolf-hollow',
     name: 'Wolf Hollow',
     price: 1500,
-    center: { x: -13.5, z: -24 }, // attaches to yard north fence (z=-18)
-    width: 13,
-    depth: 12,
-    gate: { x: -10.5, z: -18 },
+    center: { x: -12, z: -33 }, // attaches to yard north fence (z=-26)
+    width: 14,
+    depth: 14,
+    gate: { x: -12, z: -26 },
     trees: 10, rocks: 6, ironRocks: 4, branches: 5,
     creatures: [{ type: 'wolf', count: 3 }, { type: 'boar', count: 2 }],
     toughness: 2.2,
@@ -765,8 +765,8 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
   { id: 'move', text: '👆 Drag the joystick to move around', target: 'player' },
   { id: 'harvest', text: '🌾 Head through the west gate and run through the wheat field', target: 'wheat' },
   { id: 'fill', text: '🎒 Fill your stack — carry at least 5 goods', target: 'wheat' },
-  { id: 'sell', text: '🧺 Stand in the white ring to unload at the containers — each bin holds 100 units, no customer needed', target: 'truck' },
-  { id: 'cash', text: '💰 Walk over the cash pile to collect your money', target: 'cashPad' },
+  { id: 'sell', text: '🧺 Stand at the wheat table by the wheat gate to unload — customers line up and buy there, no customer needed to unload', target: 'truck' },
+  { id: 'cash', text: '💰 Walk over the cash pile beside the table to collect your money', target: 'cashPad' },
   { id: 'upgrade', text: '⬆️ Open Upgrades and buy your first upgrade', target: 'stall' },
   { id: 'buyfield', text: '🥚 Save $150, then stand on the gold pad at the east gate to buy the chicken coop field', target: 'coop' },
   { id: 'forest', text: '🌲 Open the East Woods gate and chop some wood', target: 'forestGate' },

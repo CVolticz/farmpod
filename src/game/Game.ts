@@ -80,7 +80,7 @@ import {
   createItem,
   createPerson,
   createPlaceable,
-  createProductContainer,
+  createMarketTable,
   createPine,
   createResourceItem,
   createRock,
@@ -97,18 +97,24 @@ import { Bubble, createFloatText, disposeSprite } from './sprites';
 /* ------------------------------ Layout (world units, XZ plane) ------------------------------ */
 
 /**
- * Layout (like a fence-permit plot plan): a roomy central yard inside a
- * continuous perimeter fence (barn, forge, market containers, cash pad,
- * stall, customer queue, wide open lanes). Extension FIELDS and forest
- * lots attach DIRECTLY outside that fence line — the yard fence is their
- * shared inner edge, gates in it are the only crossings, no corridors or
- * floating plots. An outer property-boundary fence encloses the fields
- * and lots. Extension fields are pay-to-access: buy them at the gold
- * pad inside the yard by their gate (wheat is open from the start);
- * every field's obstacles stay inside that field's rect with an edge
- * margin.
+ * Layout (like a fence-permit plot plan): a BIG central yard (40x52,
+ * roughly double the old area) inside a continuous perimeter fence,
+ * with wide lanes and buildings spread out. Extension FIELDS and
+ * forest lots attach DIRECTLY outside that fence line — the yard
+ * fence is their shared inner edge, gates in it are the only
+ * crossings — spaced along the perimeter with gaps between plots so
+ * nothing feels crowded. An outer property-boundary fence encloses
+ * the fields and lots. Extension fields are pay-to-access: buy them
+ * at the gold pad inside the yard by their gate (wheat is open from
+ * the start); every field's obstacles stay inside that field's rect
+ * with an edge margin.
+ *
+ * Each product sells at a market TABLE beside its own field gate
+ * (wheat table by the wheat field, egg table by the coop, ...):
+ * customers line up in front of that table, the player unloads by
+ * standing at the matching table, and cash piles on a pad beside it.
  */
-const YARD: Rect = { minX: -14, maxX: 14, minZ: -18, maxZ: 18 };
+const YARD: Rect = { minX: -20, maxX: 20, minZ: -26, maxZ: 26 };
 
 interface FieldDef {
   /** Field rectangle attached outside the yard fence; its inner edge
@@ -123,106 +129,110 @@ interface FieldDef {
 const FIELDS: Record<ProductId, FieldDef> = {
   // West-north, open from the start.
   wheat: {
-    rect: { minX: -24, maxX: -14, minZ: -16, maxZ: -6 },
-    entrance: { x: -14, z: -11 },
+    rect: { minX: -34, maxX: -20, minZ: -24, maxZ: -12 },
+    entrance: { x: -20, z: -18 },
     pad: null,
   },
   // East-north, $150 at the east gate pad.
   egg: {
-    rect: { minX: 14, maxX: 23, minZ: -16, maxZ: -8 },
-    entrance: { x: 14, z: -12 },
-    pad: { x: 12.4, z: -12 },
+    rect: { minX: 20, maxX: 33, minZ: -24, maxZ: -14 },
+    entrance: { x: 20, z: -19 },
+    pad: { x: 18.4, z: -19 },
   },
   // West, $400 at the west gate pad.
   apple: {
-    rect: { minX: -24, maxX: -14, minZ: -4, maxZ: 6 },
-    entrance: { x: -14, z: 1 },
-    pad: { x: -12.4, z: 1 },
+    rect: { minX: -34, maxX: -20, minZ: -8, maxZ: 4 },
+    entrance: { x: -20, z: -2 },
+    pad: { x: -18.4, z: -2 },
   },
   // South-west, $900 at the south gate pad.
   milk: {
-    rect: { minX: -13, maxX: -6, minZ: 18, maxZ: 29 },
-    entrance: { x: -9.5, z: 18 },
-    pad: { x: -9.5, z: 16.4 },
+    rect: { minX: -18, maxX: -9, minZ: 26, maxZ: 40 },
+    entrance: { x: -13.5, z: 26 },
+    pad: { x: -13.5, z: 24.4 },
   },
   // South, $1,800 at the south gate pad.
   pumpkin: {
-    rect: { minX: -4, maxX: 3, minZ: 18, maxZ: 29 },
-    entrance: { x: -0.5, z: 18 },
-    pad: { x: -0.5, z: 16.4 },
+    rect: { minX: -5, maxX: 4, minZ: 26, maxZ: 40 },
+    entrance: { x: -0.5, z: 26 },
+    pad: { x: -0.5, z: 24.4 },
   },
   // West-south, $2,500 at the west gate pad.
   corn: {
-    rect: { minX: -24, maxX: -14, minZ: 8, maxZ: 17 },
-    entrance: { x: -14, z: 12.5 },
-    pad: { x: -12.4, z: 12.5 },
+    rect: { minX: -34, maxX: -20, minZ: 8, maxZ: 20 },
+    entrance: { x: -20, z: 14 },
+    pad: { x: -18.4, z: 14 },
   },
   // East-south, $3,500 at the east gate pad.
   berry: {
-    rect: { minX: 14, maxX: 23, minZ: 8, maxZ: 17 },
-    entrance: { x: 14, z: 12.5 },
-    pad: { x: 12.4, z: 12.5 },
+    rect: { minX: 20, maxX: 33, minZ: 10, maxZ: 21 },
+    entrance: { x: 20, z: 15.5 },
+    pad: { x: 18.4, z: 15.5 },
   },
   // North, $5,000 at the north gate pad (between the two forest lots).
   honey: {
-    rect: { minX: -5, maxX: 3, minZ: -28, maxZ: -18 },
-    entrance: { x: -1, z: -18 },
-    pad: { x: -1, z: -16.4 },
+    rect: { minX: -2, maxX: 8, minZ: -40, maxZ: -26 },
+    entrance: { x: 2, z: -26 },
+    pad: { x: 2, z: -24.4 },
   },
-  // South-east, $7,000 at the south gate pad (extends past the yard corner).
+  // South-east, $7,000 at the south gate pad.
   flower: {
-    rect: { minX: 7, maxX: 17, minZ: 18, maxZ: 29 },
-    entrance: { x: 10.5, z: 18 },
-    pad: { x: 12.4, z: 16.4 },
+    rect: { minX: 9, maxX: 19, minZ: 26, maxZ: 40 },
+    entrance: { x: 14, z: 26 },
+    pad: { x: 14, z: 24.4 },
   },
 };
 
 /** South yard gate customers arrive through. It stays shut for the
  *  farmer — customers spawn just inside it — so it is not a player
  *  exit from the yard. */
-const CUSTOMER_GATE = { x: 5, z: 18 };
+const CUSTOMER_GATE = { x: 6.5, z: 26 };
+
+interface TableSpot {
+  x: number;
+  z: number;
+  /** Queue direction: unit vector from the table into the yard, where
+   *  this product's customers line up in front of the table. */
+  qx: number;
+  qz: number;
+}
 
 const LAYOUT = {
-  playerStart: new THREE.Vector3(0, 0, 1),
-  // Wheat tiles live inside the wheat field rect with a 1-unit edge margin.
-  field: { minX: -23, maxX: -16, minZ: -15, maxZ: -7, step: 0.85 },
-  barn: { x: 8.5, z: -13.5 },
-  forge: { x: -9.5, z: -14.5 },
+  playerStart: new THREE.Vector3(0, 0, 2),
+  // Wheat tiles live inside the wheat field rect with a 1-unit edge
+  // margin, leaving a clear lane by the gate/table side.
+  field: { minX: -33, maxX: -23, minZ: -23, maxZ: -13, step: 0.9 },
+  barn: { x: 12.5, z: -21 },
+  forge: { x: -8.5, z: -23.5 },
   // Coop + chickens + egg crate inside the egg field, clear of its entrance lane.
-  coop: { x: 19.5, z: -12.5 },
-  eggCrate: { x: 16.7, z: -9.6 },
-  // Designated market containers in a gentle angled arc inside the yard's
-  // east side — one per product, each holding 100 units, spaced 2.2 apart
-  // so the farmer slips between them.
-  containers: {
-    wheat: { x: 9.6, z: 3.5, rot: -0.18 },
-    egg: { x: 9.1, z: 5.7, rot: -0.09 },
-    apple: { x: 8.9, z: 7.9, rot: 0 },
-    milk: { x: 9.1, z: 10.1, rot: 0.09 },
-    pumpkin: { x: 9.6, z: 12.3, rot: 0.18 },
-    // Second row on the yard's west side, between the west gates.
-    corn: { x: -10.8, z: -2.5, rot: 0.15 },
-    berry: { x: -10.4, z: -0.3, rot: 0.05 },
-    honey: { x: -10.4, z: 1.9, rot: -0.05 },
-    flower: { x: -10.8, z: 4.1, rot: -0.15 },
-  } as Record<ProductId, { x: number; z: number; rot: number }>,
-  sellZone: { x: 5.6, z: 7.9, radius: 3.1 },
-  sellZoneWest: { x: -6.9, z: 0.8, radius: 3.1 },
-  cashPad: { x: 1.5, z: 12.5 },
-  stall: { x: 10.6, z: 15.5 },
+  coop: { x: 28, z: -19.5 },
+  eggCrate: { x: 23.5, z: -16.2 },
+  // Market tables: one per product, in the yard right beside that
+  // product's field gate (offset along the fence so the gate lane and
+  // buy pad stay clear), queue lane pointing into the yard. Spread
+  // around the perimeter — no central market rows.
+  tables: {
+    wheat: { x: -18.4, z: -22.8, qx: 1, qz: 0 },
+    egg: { x: 18.4, z: -14.2, qx: -1, qz: 0 },
+    apple: { x: -18.4, z: 2.8, qx: 1, qz: 0 },
+    milk: { x: -8.6, z: 24.4, qx: 0, qz: -1 },
+    pumpkin: { x: 4.2, z: 24.4, qx: 0, qz: -1 },
+    corn: { x: -18.4, z: 9.2, qx: 1, qz: 0 },
+    berry: { x: 18.4, z: 10.8, qx: -1, qz: 0 },
+    honey: { x: -2.8, z: -24.4, qx: 0, qz: 1 },
+    flower: { x: 9.4, z: 24.4, qx: 0, qz: -1 },
+  } as Record<ProductId, TableSpot>,
+  stall: { x: 16, z: 20.5 },
   // Producer crates sit inside their fields near (not in) the entrance lane.
-  appleCrate: { x: -16.7, z: 3.4 },
-  milkCrate: { x: -7.2, z: 20.7 },
-  pumpkinCrate: { x: 1.8, z: 20.7 },
-  cornCrate: { x: -16.7, z: 10.1 },
-  berryCrate: { x: 16.7, z: 10.1 },
-  honeyCrate: { x: 1.3, z: -20.7 },
-  flowerCrate: { x: 13.2, z: 20.7 },
-  // No central queue: each product's container is a station with its own
-  // queue lane in front of it (see stationQueueSlot). Buying a field
-  // opens its station and customers start lining up there.
-  // ~54° elevation, pulled back slightly for the roomier yard.
-  cameraOffset: new THREE.Vector3(3.4, 24.0, 17.2),
+  appleCrate: { x: -23.5, z: 0.8 },
+  milkCrate: { x: -11, z: 29.5 },
+  pumpkinCrate: { x: 1.8, z: 29.5 },
+  cornCrate: { x: -23.5, z: 11.2 },
+  berryCrate: { x: 23.5, z: 12.8 },
+  honeyCrate: { x: 5.2, z: -29.5 },
+  flowerCrate: { x: 16.5, z: 29.5 },
+  // Pulled back a touch for the bigger farm; still readable on a phone.
+  cameraOffset: new THREE.Vector3(4.2, 27.0, 19.5),
 };
 
 interface Rect {
@@ -234,27 +244,29 @@ interface Rect {
 
 // Collision footprints are deliberately well inset from the visuals so the
 // farmer slides past buildings instead of snagging on corners. Only
-// meaningful blockers collide: barn, forge, coop, containers, stall,
+// meaningful blockers collide: barn, forge, coop, market tables, stall,
 // orchard trunks, cows. Crates, signs, fences, decorative trees/pines,
 // chickens and pumpkin props have no colliders at all.
 const COLLIDERS: Rect[] = [
-  { minX: 5.4, maxX: 10.5, minZ: -15.1, maxZ: -12.0 }, // barn + silo (inset)
-  { minX: -10.3, maxX: -8.8, minZ: -15.2, maxZ: -13.9 }, // forge body (anvil walkable)
-  { minX: 18.6, maxX: 20.4, minZ: -13.2, maxZ: -11.9 }, // coop (ramp walkable)
-  // Market containers (both rows), generated from their layout spots.
-  ...Object.values(LAYOUT.containers).map((spot) => ({
-    minX: spot.x - 0.55, maxX: spot.x + 0.55, minZ: spot.z - 0.55, maxZ: spot.z + 0.55,
-  })),
-  { minX: 9.7, maxX: 11.5, minZ: 15.0, maxZ: 16.0 }, // stall counter (sign walkable)
-  // Orchard trunks (inside apple field, clear of entrance lane z=1).
-  { minX: -22.65, maxX: -21.95, minZ: -3.15, maxZ: -2.45 },
-  { minX: -20.15, maxX: -19.45, minZ: -1.75, maxZ: -1.05 },
-  { minX: -22.35, maxX: -21.65, minZ: 3.45, maxZ: 4.15 },
-  { minX: -19.85, maxX: -19.15, minZ: 2.45, maxZ: 3.15 },
-  // Cows (inside pasture field, clear of entrance lane x=-9.5).
-  { minX: -12.1, maxX: -10.9, minZ: 22.4, maxZ: 23.6 },
-  { minX: -8.1, maxX: -6.9, minZ: 24.9, maxZ: 26.1 },
-  { minX: -11.6, maxX: -10.4, minZ: 26.4, maxZ: 27.6 },
+  { minX: 9.4, maxX: 14.5, minZ: -22.6, maxZ: -19.5 }, // barn + silo (inset)
+  { minX: -9.3, maxX: -7.8, minZ: -24.2, maxZ: -22.9 }, // forge body (anvil walkable)
+  { minX: 27.1, maxX: 28.9, minZ: -20.2, maxZ: -18.9 }, // coop (ramp walkable)
+  // Market tables, generated from their spots (long axis across the queue).
+  ...Object.values(LAYOUT.tables).map((spot) => {
+    const hx = spot.qx !== 0 ? 0.55 : 1.15;
+    const hz = spot.qz !== 0 ? 0.55 : 1.15;
+    return { minX: spot.x - hx, maxX: spot.x + hx, minZ: spot.z - hz, maxZ: spot.z + hz };
+  }),
+  { minX: 15.1, maxX: 16.9, minZ: 20.0, maxZ: 21.0 }, // stall counter (sign walkable)
+  // Orchard trunks (inside apple field, clear of entrance lane z=-2).
+  { minX: -30.65, maxX: -29.95, minZ: -6.15, maxZ: -5.45 },
+  { minX: -27.15, maxX: -26.45, minZ: -4.75, maxZ: -4.05 },
+  { minX: -30.35, maxX: -29.65, minZ: 1.45, maxZ: 2.15 },
+  { minX: -26.85, maxX: -26.15, minZ: 0.45, maxZ: 1.15 },
+  // Cows (inside pasture field, clear of entrance lane x=-13.5).
+  { minX: -16.6, maxX: -15.4, minZ: 31.4, maxZ: 32.6 },
+  { minX: -11.6, maxX: -10.4, minZ: 34.4, maxZ: 35.6 },
+  { minX: -16.1, maxX: -14.9, minZ: 36.4, maxZ: 37.6 },
 ];
 
 interface WheatTile {
@@ -292,6 +304,8 @@ interface Helper {
   stackGroup: THREE.Group;
   state: HelperStateName;
   product: ProductId | null;
+  /** Which table's cash pad this helper is collecting from. */
+  cashProduct: ProductId | null;
   carrying: number;
   /** Where the helper physically is: the yard or a product's field.
    *  Routes between areas pass through that field's gate. */
@@ -347,8 +361,12 @@ interface MarketContainer {
   group: THREE.Group;
   bubble: Bubble;
   lockGroup: THREE.Group;
-  /** Queue-lane ground strip in front of the station (paid stations). */
+  /** Queue-lane ground strip in front of the table (paid tables). */
   laneMesh: THREE.Mesh;
+  /** Unload ring around the table (paid tables). */
+  ringMesh: THREE.Mesh;
+  /** Cash pad beside the table (paid tables). */
+  cashPadGroup: THREE.Group;
   displayItems: THREE.Group[];
 }
 
@@ -460,15 +478,31 @@ export class Game {
   private sellTimerMs = 0;
   private depositTimerMs = 0;
   private pickupTimerMs = 0;
-  private pendingCash = 0;
-  /** Sold units not yet paid out to the cash pile (customer still buying). */
-  private pendingCashUnits = 0;
-  private cashPileValue = 0;
+  /** Cash is per-table now: each table has its own pad beside it. */
+  private pendingCash: Record<ProductId, number> = Object.fromEntries(
+    (Object.keys(PRODUCTS) as ProductId[]).map((id) => [id, 0]),
+  ) as Record<ProductId, number>;
+  /** Sold units not yet paid out to a cash pile (customer still buying). */
+  private pendingCashUnits: Record<ProductId, number> = Object.fromEntries(
+    (Object.keys(PRODUCTS) as ProductId[]).map((id) => [id, 0]),
+  ) as Record<ProductId, number>;
+  private cashPileValue: Record<ProductId, number> = Object.fromEntries(
+    (Object.keys(PRODUCTS) as ProductId[]).map((id) => [id, 0]),
+  ) as Record<ProductId, number>;
   /** Sold units whose cash is still uncollected (cash-pad accounting). */
-  private cashPadUnits = 0;
-  private cashPileGroup = new THREE.Group();
+  private cashPadUnits: Record<ProductId, number> = Object.fromEntries(
+    (Object.keys(PRODUCTS) as ProductId[]).map((id) => [id, 0]),
+  ) as Record<ProductId, number>;
   /** Designated per-product market containers (100 units each). */
   private containers = new Map<ProductId, MarketContainer>();
+
+  private totalCashPile(): number {
+    return Object.values(this.cashPileValue).reduce((sum, n) => sum + n, 0);
+  }
+
+  private totalPendingCash(): number {
+    return Object.values(this.pendingCash).reduce((sum, n) => sum + n, 0);
+  }
   private counterBlockedTimerMs = 0;
 
   private lots: ForestLot[] = [];
@@ -499,7 +533,9 @@ export class Game {
   private effects: DropEffect[] = [];
   private floatTexts: FloatText[] = [];
   private bursts: BurstDot[] = [];
-  private activeCashBundles: THREE.Group[] = [];
+  private activeCashBundles: Record<ProductId, THREE.Group[]> = Object.fromEntries(
+    (Object.keys(PRODUCTS) as ProductId[]).map((id) => [id, []]),
+  ) as unknown as Record<ProductId, THREE.Group[]>;
   // Reused effect objects/geometries — harvesting and cash streams should
   // not allocate new meshes every frame or every pickup.
   private itemPools: Record<ProductId, THREE.Group[]> = Object.fromEntries(
@@ -547,7 +583,7 @@ export class Game {
 
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 160);
     this.scene.background = new THREE.Color(0x9fd9f6);
-    this.scene.fog = new THREE.Fog(0x9fd9f6, 50, 105);
+    this.scene.fog = new THREE.Fog(0x9fd9f6, 65, 145);
 
     this.buildLights();
     this.buildWorld();
@@ -648,7 +684,8 @@ export class Game {
     (window as unknown as { __farmpodStations?: unknown }).__farmpodStations = {
       state: () => ({
         money: this.save.money,
-        cashPile: this.cashPileValue,
+        cashPile: this.totalCashPile(),
+        cashPiles: { ...this.cashPileValue },
         counterStock: { ...this.save.counterStock },
         eggStock: this.eggStock,
         producerStock: Object.fromEntries(this.producers.map((p) => [p.product, p.stock])),
@@ -667,11 +704,37 @@ export class Game {
           x: Math.round(h.person.group.position.x * 10) / 10,
           z: Math.round(h.person.group.position.z * 10) / 10,
         })),
+        tables: Object.fromEntries(
+          (Object.keys(PRODUCTS) as ProductId[]).map((id) => [
+            id,
+            {
+              x: LAYOUT.tables[id].x,
+              z: LAYOUT.tables[id].z,
+              gate: FIELDS[id].entrance,
+              unlocked: this.fieldUnlocked(id),
+              queueFront: this.stationQueueSlot(id, 0),
+              cashPad: this.cashPadPoint(id),
+            },
+          ]),
+        ),
+        yard: { ...YARD },
+        player: {
+          x: Math.round(this.player.group.position.x * 10) / 10,
+          z: Math.round(this.player.group.position.z * 10) / 10,
+        },
         helperUpgrades: { ...this.save.helpers },
         helperSpeed: helperSpeedFor(this.save.helpers.speedLevel),
         helperCarry: helperCarryFor(this.save.helpers.carryLevel),
       }),
       step: (seconds: number) => this.debugStep(seconds),
+      // Headless drives: place the farmer / hand them goods (containment
+      // still applies on the next frame, so escapes snap back inside).
+      teleport: (x: number, z: number) => {
+        this.player.group.position.set(x, 0, z);
+        this.playerVelocity.set(0, 0, 0);
+      },
+      give: (product: ProductId, qty: number) => this.addToStack(product, qty),
+      carrying: () => ({ ...this.carrying }),
     };
     // Music (and the AudioContext) may only start after a user gesture.
     document.addEventListener('pointerdown', () => this.audio.unlock());
@@ -693,10 +756,10 @@ export class Game {
     this.sun = new THREE.DirectionalLight(0xfff2d9, 2.3);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.camera.left = -19;
-    this.sun.shadow.camera.right = 19;
-    this.sun.shadow.camera.top = 19;
-    this.sun.shadow.camera.bottom = -19;
+    this.sun.shadow.camera.left = -25;
+    this.sun.shadow.camera.right = 25;
+    this.sun.shadow.camera.top = 25;
+    this.sun.shadow.camera.bottom = -25;
     this.sun.shadow.camera.near = 1;
     this.sun.shadow.camera.far = 60;
     this.sun.shadow.bias = -0.0004;
@@ -723,20 +786,21 @@ export class Game {
   private buildWorld(): void {
     // Grass + dirt paths. The yard interior stays wide open; paths lead
     // to each field entrance and forest-lane gate at organic angles.
-    this.groundPlane(84, 86, 0x79c94f, 2, -2);
-    this.groundPlane(3.3, 37, 0xe3c184, 0.6, 0, 0.015, 0.03); // main N-S lane
-    this.groundPlane(29, 3.2, 0xe3c184, 0, 1.2, 0.014, -0.025); // E-W lane
-    this.groundPlane(16, 3.2, 0xdfbd7c, 4.5, 8.2, 0.013, 0.04); // market lane
-    this.groundPlane(10, 2.9, 0xe3c184, -9.5, -11, 0.013, 0.05); // to wheat gate
-    this.groundPlane(10, 2.9, 0xe3c184, -9.5, 1, 0.013, -0.04); // to orchard gate
-    this.groundPlane(10, 2.9, 0xe3c184, -9.5, 12.5, 0.013, 0.03); // to cornfield gate
-    this.groundPlane(10, 2.9, 0xe3c184, 9.5, -12, 0.013, -0.05); // to coop gate
-    this.groundPlane(11, 2.9, 0xdfbd7c, 9, 0, 0.012, 0.03); // to East Woods gate
-    this.groundPlane(10, 2.9, 0xe3c184, 9.5, 12.5, 0.013, -0.03); // to berry gate
-    this.groundPlane(2.9, 10, 0xe3c184, -1, -13.5, 0.013, 0.02); // to honey gate
-    this.groundPlane(2.9, 12, 0xe3c184, -9.5, 13.5, 0.013, 0.04); // to pasture gate
-    this.groundPlane(2.9, 12, 0xe3c184, -0.5, 13.5, 0.013, -0.04); // to pumpkin gate
-    this.groundPlane(3.6, 9, 0xdfbd7c, 5, 16.5, 0.012, 0.02); // customer entrance
+    this.groundPlane(125, 130, 0x79c94f, 0, 0);
+    // Wide dirt lanes across the big yard to every gate/table.
+    this.groundPlane(4.2, 53, 0xe3c184, 0.8, 0, 0.015, 0.02); // main N-S lane
+    this.groundPlane(41, 4.0, 0xe3c184, 0, 1.5, 0.014, -0.02); // E-W lane
+    this.groundPlane(17, 3.6, 0xe3c184, -12, -18, 0.013, 0.03); // to wheat gate/table
+    this.groundPlane(17, 3.6, 0xe3c184, -12, -2, 0.013, -0.03); // to orchard gate/table
+    this.groundPlane(17, 3.6, 0xe3c184, -12, 14, 0.013, 0.025); // to cornfield gate/table
+    this.groundPlane(17, 3.6, 0xe3c184, 12, -19, 0.013, -0.03); // to coop gate/table
+    this.groundPlane(18, 3.6, 0xdfbd7c, 11.5, -1, 0.012, 0.02); // to East Woods gate
+    this.groundPlane(17, 3.6, 0xe3c184, 12, 15.5, 0.013, -0.025); // to berry gate/table
+    this.groundPlane(3.6, 17, 0xe3c184, 2, -17.5, 0.013, 0.015); // to honey gate/table
+    this.groundPlane(3.6, 18, 0xe3c184, -13.5, 17.5, 0.013, 0.03); // to pasture gate/table
+    this.groundPlane(3.6, 18, 0xe3c184, -0.5, 17.5, 0.013, -0.03); // to pumpkin gate/table
+    this.groundPlane(3.6, 18, 0xe3c184, 14, 17.5, 0.013, 0.02); // to flower gate/table
+    this.groundPlane(4.4, 12, 0xdfbd7c, 6.5, 21, 0.012, 0.015); // customer entrance
     // Field ground inside each field rect (exact size — contained).
     const fieldGround: [ProductId, number][] = [
       ['wheat', 0xa06a35],
@@ -766,7 +830,7 @@ export class Game {
       seed = (seed * 1103515245 + 12345) % 2147483648;
       return seed / 2147483648;
     };
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 44; i++) {
       const patch = new THREE.Mesh(
         new THREE.CircleGeometry(0.5 + rand() * 0.9, 14),
         new THREE.MeshStandardMaterial({
@@ -777,39 +841,10 @@ export class Game {
         }),
       );
       patch.rotation.x = -Math.PI / 2;
-      patch.position.set(-26 + rand() * 58, 0.008, -34 + rand() * 66);
+      patch.position.set(-38 + rand() * 76, 0.008, -44 + rand() * 88);
       patch.receiveShadow = true;
       this.scene.add(patch);
     }
-
-    // Sell-zone marker + cash pad.
-    const sellRing = new THREE.Mesh(
-      new THREE.RingGeometry(LAYOUT.sellZone.radius - 0.14, LAYOUT.sellZone.radius, 40),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
-    );
-    sellRing.rotation.x = -Math.PI / 2;
-    sellRing.position.set(LAYOUT.sellZone.x, 0.04, LAYOUT.sellZone.z);
-    this.scene.add(sellRing);
-
-    const sellRingWest = new THREE.Mesh(
-      new THREE.RingGeometry(LAYOUT.sellZoneWest.radius - 0.14, LAYOUT.sellZoneWest.radius, 40),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, side: THREE.DoubleSide }),
-    );
-    sellRingWest.rotation.x = -Math.PI / 2;
-    sellRingWest.position.set(LAYOUT.sellZoneWest.x, 0.04, LAYOUT.sellZoneWest.z);
-    this.scene.add(sellRingWest);
-
-    const pad = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.09, 28), mat(0x2b8a3e));
-    pad.position.set(LAYOUT.cashPad.x, 0.045, LAYOUT.cashPad.z);
-    pad.receiveShadow = true;
-    const padRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.82, 0.98, 28),
-      new THREE.MeshBasicMaterial({ color: 0xffd43b, side: THREE.DoubleSide }),
-    );
-    padRing.rotation.x = -Math.PI / 2;
-    padRing.position.set(LAYOUT.cashPad.x, 0.1, LAYOUT.cashPad.z);
-    this.cashPileGroup.position.set(LAYOUT.cashPad.x, 0.1, LAYOUT.cashPad.z);
-    this.scene.add(pad, padRing, this.cashPileGroup);
 
     // Buildings & props.
     const barn = createBarn();
@@ -821,7 +856,7 @@ export class Game {
     coop.position.set(LAYOUT.coop.x, 0, LAYOUT.coop.z);
     coop.rotation.y = -0.35;
     this.scene.add(coop);
-    for (const [x, z, rot] of [[21.6, -10.2, 0.7], [17.3, -14.6, -2.2], [21.2, -14.5, 2.4]] as const) {
+    for (const [x, z, rot] of [[30.5, -16.2, 0.7], [24.5, -22.2, -2.2], [30.2, -22.4, 2.4]] as const) {
       const chicken = createChicken();
       chicken.position.set(x, 0, z);
       chicken.rotation.y = rot;
@@ -855,31 +890,33 @@ export class Game {
     if (this.coopUnlocked()) this.eggStock = 3;
     this.refreshEggBubble();
 
-    // Market row: one designated container per product in an angled arc.
-    // Unloading flies each good to its matching container; the label
-    // bubble shows icon + stock/100 so unloading visibly worked.
+    // Market TABLES: one per product, beside that product's field gate.
+    // Customers queue in front of the table; the player unloads by
+    // standing at the matching table (white ring); cash piles on the
+    // green pad beside it. Locked fields show a covered table with a
+    // price bubble — no lane/ring/pad until the field is paid.
     for (const def of Object.values(PRODUCTS)) {
-      const spot = LAYOUT.containers[def.id];
-      const group = createProductContainer(def.id);
+      const spot = LAYOUT.tables[def.id];
+      const group = createMarketTable(def.id, `${def.icon} ${def.name.split(' ')[0]}`);
       group.position.set(spot.x, 0, spot.z);
-      group.rotation.y = spot.rot;
+      group.rotation.y = Math.atan2(spot.qx, spot.qz); // front faces the queue
       this.scene.add(group);
       const bubble = new Bubble('#fff8e7', '#4e342e', 1.0);
-      bubble.sprite.position.set(spot.x, 2.85, spot.z);
+      bubble.sprite.position.set(spot.x, 3.35, spot.z);
       this.scene.add(bubble.sprite);
       const lockGroup = new THREE.Group();
       const shade = new THREE.Mesh(
-        new THREE.BoxGeometry(1.9, 1.7, 1.9),
+        new THREE.BoxGeometry(2.9, 1.9, 1.9),
         new THREE.MeshStandardMaterial({ color: 0x2e4a1e, transparent: true, opacity: 0.42 }),
       );
-      shade.position.set(spot.x, 0.85, spot.z);
+      shade.position.set(spot.x, 0.95, spot.z);
+      shade.rotation.y = group.rotation.y;
       lockGroup.add(shade);
       this.scene.add(lockGroup);
-      // Station queue lane: a soft ground strip where this product's
-      // customers line up (visible once the station is paid/open).
-      const laneDir = spot.x > 0 ? -1 : 1;
+      // Queue lane: a soft ground strip in front of the table where
+      // this product's customers line up (visible once paid/open).
       const laneMesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(4.8, 1.15),
+        new THREE.BoxGeometry(5.2, 0.03, 1.3),
         new THREE.MeshBasicMaterial({
           color: 0xfff3d6,
           transparent: true,
@@ -887,10 +924,42 @@ export class Game {
           depthWrite: false,
         }),
       );
-      laneMesh.rotation.x = -Math.PI / 2;
-      laneMesh.position.set(spot.x + laneDir * 2.9, 0.03, spot.z + 0.1);
+      laneMesh.rotation.y = -Math.atan2(spot.qz, spot.qx);
+      laneMesh.position.set(spot.x + spot.qx * 3.1, 0.03, spot.z + spot.qz * 3.1);
       laneMesh.visible = this.fieldUnlocked(def.id);
       this.scene.add(laneMesh);
+      // Unload ring around the table.
+      const ringMesh = new THREE.Mesh(
+        new THREE.RingGeometry(2.55, 2.72, 40),
+        new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.5,
+          side: THREE.DoubleSide,
+        }),
+      );
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.position.set(spot.x, 0.04, spot.z);
+      ringMesh.visible = this.fieldUnlocked(def.id);
+      this.scene.add(ringMesh);
+      // Cash pad beside the table (toward its gate).
+      const cashPadGroup = new THREE.Group();
+      const cashSpot = this.cashPadPoint(def.id);
+      const padMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.95, 0.95, 0.09, 28),
+        mat(0x2b8a3e),
+      );
+      padMesh.position.set(cashSpot.x, 0.045, cashSpot.z);
+      padMesh.receiveShadow = true;
+      const padRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.68, 0.84, 28),
+        new THREE.MeshBasicMaterial({ color: 0xffd43b, side: THREE.DoubleSide }),
+      );
+      padRing.rotation.x = -Math.PI / 2;
+      padRing.position.set(cashSpot.x, 0.1, cashSpot.z);
+      cashPadGroup.add(padMesh, padRing);
+      cashPadGroup.visible = this.fieldUnlocked(def.id);
+      this.scene.add(cashPadGroup);
       this.containers.set(def.id, {
         product: def.id,
         x: spot.x,
@@ -899,6 +968,8 @@ export class Game {
         bubble,
         lockGroup,
         laneMesh,
+        ringMesh,
+        cashPadGroup,
         displayItems: [],
       });
     }
@@ -928,7 +999,8 @@ export class Game {
     // Trees, pines, fences.
     // Decorative trees live on the perimeter, out of the walking lanes.
     const treePositions: [number, number, number, number][] = [
-      [5.2, -16.6, 1.2, 2.1], [-12.7, 16.4, 1.0, 1.3], [-12.7, -4.9, 1.05, 4.0],
+      [7.5, -23.8, 1.2, 2.1], [-17.5, 23.5, 1.0, 1.3], [-17.8, -9.5, 1.05, 4.0],
+      [17.8, 5.5, 1.1, 0.6], [-6, 10.5, 0.95, 2.9],
     ];
     for (const [x, z, s, rot] of treePositions) {
       const tree = createTree(s);
@@ -936,7 +1008,7 @@ export class Game {
       tree.rotation.y = rot;
       this.scene.add(tree);
     }
-    for (const [x, z, s, rot] of [[3.5, -16.7, 1.1, 0.9], [12.8, -4.5, 1.15, 2.8]] as const) {
+    for (const [x, z, s, rot] of [[8, -24.8, 1.1, 0.9], [18.2, -8.5, 1.15, 2.8], [11, 8, 1.0, 1.7]] as const) {
       const pine = createPine(s);
       pine.position.set(x, 0, z);
       pine.rotation.y = rot;
@@ -1178,10 +1250,10 @@ export class Game {
     // and clear of the entrance lane — nothing spills into the yard/lanes.
     // Apple orchard field (west, outside the fence; $400 at the gate pad).
     for (const [x, z, scale, rot] of [
-      [-22.3, -2.8, 1.05, 0.7],
-      [-19.8, -1.4, 0.95, 2.4],
-      [-22.0, 3.8, 1.1, 4.1],
-      [-19.5, 2.8, 0.95, 1.6],
+      [-30.3, -5.8, 1.05, 0.7],
+      [-26.8, -4.4, 0.95, 2.4],
+      [-30.0, 1.8, 1.1, 4.1],
+      [-26.5, 0.8, 0.95, 1.6],
     ] as const) {
       const tree = createTree(scale);
       tree.position.set(x, 0, z);
@@ -1196,9 +1268,9 @@ export class Game {
 
     // Cow pasture field (south, outside the fence; $900 at the gate pad).
     for (const [x, z, rot] of [
-      [-11.5, 23.0, 0.5],
-      [-7.5, 25.5, -0.7],
-      [-11.0, 27.0, 2.4],
+      [-16.0, 32.0, 0.5],
+      [-11.0, 35.0, -0.7],
+      [-15.5, 37.0, 2.4],
     ] as const) {
       const cow = createCow();
       cow.position.set(x, 0, z);
@@ -1220,7 +1292,7 @@ export class Game {
     const pr = FIELDS.pumpkin.rect;
     let placedPumpkins = 0;
     for (let tries = 0; tries < 200 && placedPumpkins < 11; tries++) {
-      // 1.8-unit edge margin; keep the entrance lane (x=7.5) clear.
+      // 1.8-unit edge margin; keep the entrance lane clear.
       const x = pr.minX + 1.8 + rand() * (pr.maxX - pr.minX - 3.6);
       const z = pr.minZ + 2.6 + rand() * (pr.maxZ - pr.minZ - 4.4);
       if (Math.abs(x - FIELDS.pumpkin.entrance.x) < 1.9) continue;
@@ -1243,9 +1315,9 @@ export class Game {
     this.addProducer('pumpkin', LAYOUT.pumpkinCrate, 5200, this.producerStockCap(), pumpkinLock);
 
     // Cornfield (west-south; $2,500): rows of corn stalks inside the rect,
-    // clear of the entrance lane (z=12.5) and the producer crate.
-    for (const x of [-22.5, -20.5, -18.5]) {
-      for (const z of [9.8, 11.4, 14.2, 15.8]) {
+    // clear of the entrance lane (z=14) and the producer crate.
+    for (const x of [-31, -28.5, -26]) {
+      for (const z of [9.8, 11.6, 16.4, 18.2]) {
         const stalk = createCornStalk();
         stalk.position.set(x, 0, z);
         stalk.rotation.y = (x * 7 + z * 3) % 3;
@@ -1260,7 +1332,7 @@ export class Game {
 
     // Berry patch (east-south; $3,500): berry bushes inside the rect.
     for (const [x, z, rot] of [
-      [17.5, 14.8, 0.6], [20.5, 10.2, 2.2], [21.5, 15.2, 4.0], [18.5, 15.8, 1.4], [21.8, 12.6, 3.1],
+      [26.5, 18.8, 0.6], [29.5, 12.2, 2.2], [30.5, 18.2, 4.0], [27.5, 13.0, 1.4], [30.8, 15.6, 3.1],
     ] as const) {
       const bush = createBerryBush();
       bush.position.set(x, 0, z);
@@ -1274,14 +1346,14 @@ export class Game {
     this.addProducer('berry', LAYOUT.berryCrate, 4400, this.producerStockCap(), berryLock);
 
     // Beehive meadow (north; $5,000): hives + flower dots inside the rect,
-    // clear of the entrance lane (x=-1).
-    for (const [x, z, rot] of [[-3.6, -24.5, 0.4], [-3.4, -21.2, -0.3], [1.6, -25.8, 0.9]] as const) {
+    // clear of the entrance lane (x=2).
+    for (const [x, z, rot] of [[0.2, -35.5, 0.4], [0.4, -31.8, -0.3], [5.6, -36.8, 0.9]] as const) {
       const hive = createBeehive();
       hive.position.set(x, 0, z);
       hive.rotation.y = rot;
       this.scene.add(hive);
     }
-    for (const [x, z] of [[-4.2, -26.8], [0.8, -23.2], [2.2, -21.4], [-2.8, -19.6]] as const) {
+    for (const [x, z] of [[-0.6, -38.2], [4.4, -33.4], [6.2, -30.8], [0.6, -28.6]] as const) {
       const clump = createFlowerClump(0xffd43b);
       clump.position.set(x, 0, z);
       clump.scale.setScalar(0.8);
@@ -1294,11 +1366,11 @@ export class Game {
     this.addProducer('honey', LAYOUT.honeyCrate, 6000, this.producerStockCap(), honeyLock);
 
     // Flower garden (south-east; $7,000): colored flower beds inside the
-    // rect, clear of the entrance lane (x=10.5).
+    // rect, clear of the entrance lane (x=14).
     const flowerColors = [0xec407a, 0xffd43b, 0xab47bc, 0xff7043, 0xef5350, 0x42a5f5];
     let flowerIndex = 0;
-    for (const x of [8.6, 12.6, 15.4]) {
-      for (const z of [21.6, 24.2, 26.8]) {
+    for (const x of [11, 13.8, 17.2]) {
+      for (const z of [30.5, 33.5, 36.5]) {
         const clump = createFlowerClump(flowerColors[flowerIndex++ % flowerColors.length]);
         clump.position.set(x, 0, z);
         clump.scale.setScalar(1.25);
@@ -1961,26 +2033,38 @@ export class Game {
     }
   }
 
-  /* ----------------------------- Customers / stations -----------------------------
-   * Each product's market container is a STATION with its own queue lane
-   * in front of it. Customers order a product, walk to that station, and
-   * line up there — buying a field (e.g. the egg coop) opens its station
-   * and customers start queueing at it, spreading the crowd across the
-   * yard instead of one central line. The angry gauge watches all lanes. */
+  /* ----------------------------- Customers / tables -----------------------------
+   * Each product sells at a market TABLE beside its own field gate,
+   * with its own queue lane in front of the table. Customers order a
+   * product, walk to that table, and line up there — buying a field
+   * (e.g. the egg coop) opens its table and customers start queueing
+   * at it, spreading the crowd around the perimeter. The angry gauge
+   * watches all lanes. */
 
-  /** Queue lane direction: east-row stations queue westward into the
-   *  yard, west-row stations queue eastward. */
-  private stationQueueDir(product: ProductId): number {
-    return LAYOUT.containers[product].x > 0 ? -1 : 1;
+  /** Perpendicular to a table's queue direction, pointing toward its
+   *  field gate (the cash pad sits on that side of the table). */
+  private tableGateSide(product: ProductId): { x: number; z: number } {
+    const spot = LAYOUT.tables[product];
+    const gate = FIELDS[product].entrance;
+    const perp = { x: spot.qz, z: -spot.qx };
+    const toward = (gate.x - spot.x) * perp.x + (gate.z - spot.z) * perp.z;
+    return toward >= 0 ? perp : { x: -perp.x, z: -perp.z };
+  }
+
+  /** Cash pad centre beside a product's table. */
+  private cashPadPoint(product: ProductId): { x: number; z: number } {
+    const spot = LAYOUT.tables[product];
+    const side = this.tableGateSide(product);
+    return { x: spot.x + side.x * 2.3, z: spot.z + side.z * 2.3 };
   }
 
   private stationQueueSlot(product: ProductId, index: number): { x: number; z: number } {
-    const spot = LAYOUT.containers[product];
-    const dir = this.stationQueueDir(product);
+    const spot = LAYOUT.tables[product];
+    const side = this.tableGateSide(product);
+    const stagger = index % 2 === 0 ? 0 : 0.22;
     return {
-      x: spot.x + dir * (1.7 + index * 1.35),
-      // Slight organic stagger so lanes don't read as a rigid grid.
-      z: spot.z + (index % 2 === 0 ? 0 : 0.22),
+      x: spot.x + spot.qx * (1.9 + index * 1.5) + side.x * stagger,
+      z: spot.z + spot.qz * (1.9 + index * 1.5) + side.z * stagger,
     };
   }
 
@@ -2080,11 +2164,11 @@ export class Game {
       // Leaving unserved is the big anger jump.
       this.addAngryGauge(angryLeaveChunkFor(this.save.level));
     }
-    // Any partially-paid order still pays out to the cash pile.
-    if (this.pendingCash > 0) {
-      this.addToCashPile(this.pendingCash);
-      this.pendingCash = 0;
-      this.pendingCashUnits = 0;
+    // Any partially-paid order still pays out to that table's cash pad.
+    if (this.pendingCash[customer.product] > 0) {
+      this.addToCashPile(customer.product, this.pendingCash[customer.product]);
+      this.pendingCash[customer.product] = 0;
+      this.pendingCashUnits[customer.product] = 0;
       this.refreshContainerDisplays();
     }
   }
@@ -2132,8 +2216,8 @@ export class Game {
         const arrived = this.movePersonToward(customer.person, slot.x, slot.z, deltaSec);
         if (arrived) {
           customer.state = 'waiting';
-          // Face the station container while waiting in its lane.
-          const spot = LAYOUT.containers[product];
+          // Face the table while waiting in its lane.
+          const spot = LAYOUT.tables[product];
           const pos = customer.person.group.position;
           faceDirection(customer.person, spot.x - pos.x, spot.z - pos.z, deltaSec);
         }
@@ -2191,7 +2275,7 @@ export class Game {
       hat: true,
     });
     person.group.scale.setScalar(0.94);
-    const home = { x: 5.2 + (index % 4) * 1.5, z: -9.6 + Math.floor(index / 4) * 1.7 };
+    const home = { x: 6.5 + (index % 4) * 1.8, z: -16.5 + Math.floor(index / 4) * 1.9 };
     person.group.position.set(home.x, 0, home.z);
     person.facing = 0.3;
     person.group.rotation.y = person.facing;
@@ -2210,6 +2294,7 @@ export class Game {
       stackGroup,
       state: 'idle',
       product: null,
+      cashProduct: null,
       carrying: 0,
       area: 'yard',
       waypoints: [],
@@ -2285,7 +2370,7 @@ export class Game {
   private helperSourcePoint(product: ProductId): { x: number; z: number } {
     const entrance = FIELDS[product].entrance;
     let source: { x: number; z: number };
-    if (product === 'wheat') source = { x: -19.5, z: -11 };
+    if (product === 'wheat') source = { x: -27, z: -18 };
     else if (product === 'egg') source = LAYOUT.eggCrate;
     else {
       const producer = this.producers.find((p) => p.product === product);
@@ -2297,10 +2382,15 @@ export class Game {
     return { x: source.x + (dx / dist) * 1.4, z: source.z + (dz / dist) * 1.4 };
   }
 
-  /** Beside the station container (clear of the customer lane). */
+  /** Beside the market table, opposite the cash pad and clear of the
+   *  customer lane, where a helper unloads onto the table. */
   private helperStationPoint(product: ProductId): { x: number; z: number } {
-    const spot = LAYOUT.containers[product];
-    return { x: spot.x + this.stationQueueDir(product) * 1.7, z: spot.z + 1.35 };
+    const spot = LAYOUT.tables[product];
+    const side = this.tableGateSide(product);
+    return {
+      x: spot.x - side.x * 1.9 + spot.qx * 0.7,
+      z: spot.z - side.z * 1.9 + spot.qz * 0.7,
+    };
   }
 
   private helperSourceStock(product: ProductId): number {
@@ -2354,9 +2444,10 @@ export class Game {
     const cashHelperBusy = this.helpers.some(
       (h) => h !== helper && (h.state === 'toCash' || h.state === 'collecting'),
     );
-    // A healthy cash pile pulls one helper off goods duty.
-    if (!cashHelperBusy && this.cashPileValue >= HELPERS.cashCollectThreshold) {
-      this.sendHelperToCash(helper);
+    // A healthy cash pile on any table pad pulls one helper off goods duty.
+    const richestPad = this.richestCashPad();
+    if (!cashHelperBusy && richestPad && this.cashPileValue[richestPad] >= HELPERS.cashCollectThreshold) {
+      this.sendHelperToCash(helper, richestPad);
       return;
     }
     const carryCap = helperCarryFor(this.save.helpers.carryLevel);
@@ -2396,8 +2487,8 @@ export class Game {
       return;
     }
     // Nothing to haul: sweep up any cash, else head home.
-    if (!cashHelperBusy && this.cashPileValue > 0) {
-      this.sendHelperToCash(helper);
+    if (!cashHelperBusy && richestPad) {
+      this.sendHelperToCash(helper, richestPad);
       return;
     }
     const pos = helper.person.group.position;
@@ -2407,12 +2498,26 @@ export class Game {
     }
   }
 
-  private sendHelperToCash(helper: Helper): void {
+  /** Table whose cash pad currently holds the most (null if all empty). */
+  private richestCashPad(): ProductId | null {
+    let best: ProductId | null = null;
+    for (const def of Object.values(PRODUCTS)) {
+      if (this.cashPileValue[def.id] > 0 && (!best || this.cashPileValue[def.id] > this.cashPileValue[best])) {
+        best = def.id;
+      }
+    }
+    return best;
+  }
+
+  private sendHelperToCash(helper: Helper, product: ProductId): void {
     helper.product = null;
+    helper.cashProduct = product;
     helper.state = 'toCash';
+    const spot = LAYOUT.tables[product];
+    const pad = this.cashPadPoint(product);
     helper.waypoints = this.routeWaypoints(helper.area, 'yard', {
-      x: LAYOUT.cashPad.x + 1.2,
-      z: LAYOUT.cashPad.z,
+      x: pad.x + spot.qx * 1.2,
+      z: pad.z + spot.qz * 1.2,
     });
     this.setHelperBubble(helper, '💰…');
   }
@@ -2550,13 +2655,21 @@ export class Game {
   }
 
   private helperCollectCash(helper: Helper): void {
-    const value = this.takeCashPile();
+    const product = helper.cashProduct ?? this.richestCashPad();
+    helper.cashProduct = null;
+    if (!product) {
+      helper.state = 'idle';
+      this.setHelperBubble(helper, '🤖');
+      return;
+    }
+    const value = this.takeCashPile(product);
     if (value > 0) {
       this.save.money += value;
       this.save.totalEarned += value;
       const pos = helper.person.group.position;
       this.floatText(new THREE.Vector3(pos.x, 3.0, pos.z), `🤖 +$${value}`, '#2b8a3e');
-      this.burst(new THREE.Vector3(LAYOUT.cashPad.x, 0.7, LAYOUT.cashPad.z), 0x51cf66, 10, 0.8);
+      const pad = this.cashPadPoint(product);
+      this.burst(new THREE.Vector3(pad.x, 0.7, pad.z), 0x51cf66, 10, 0.8);
       this.audio.served();
       this.ui.popMoney();
       this.persist();
@@ -2570,22 +2683,22 @@ export class Game {
   /** Clear the cash pile + its bundle visuals; returns the value taken.
    *  Helper collection path (player collection animates bundles to the
    *  HUD separately in updateCashCollection). */
-  private takeCashPile(): number {
-    const value = this.cashPileValue;
+  private takeCashPile(product: ProductId): number {
+    const value = this.cashPileValue[product];
     if (value <= 0) return 0;
-    this.cashPileValue = 0;
+    this.cashPileValue[product] = 0;
     // Units still being bought stay counted until their cash lands.
-    this.cashPadUnits = this.pendingCashUnits;
-    const bundleSet = new Set<THREE.Object3D>(this.activeCashBundles);
+    this.cashPadUnits[product] = this.pendingCashUnits[product];
+    const bundleSet = new Set<THREE.Object3D>(this.activeCashBundles[product]);
     for (let i = this.effects.length - 1; i >= 0; i--) {
       if (!bundleSet.has(this.effects[i].object)) continue;
       this.releaseShadow(this.effects[i].shadow);
       this.effects.splice(i, 1);
     }
-    for (const bundle of this.activeCashBundles) {
+    for (const bundle of this.activeCashBundles[product]) {
       this.releasePooledObject(bundle, 'bundle');
     }
-    this.activeCashBundles.length = 0;
+    this.activeCashBundles[product].length = 0;
     this.refreshContainerDisplays();
     return value;
   }
@@ -2784,21 +2897,27 @@ export class Game {
     this.refreshProducerBubble(producer);
   }
 
-  private playerInSellZone(): boolean {
+  /** Standing at a product's market table (its white ring) — the only
+   *  place that product unloads, right where its customers line up. */
+  private playerAtTable(product: ProductId): boolean {
+    if (!this.fieldUnlocked(product)) return false;
     const pos = this.player.group.position;
-    return (
-      Math.hypot(pos.x - LAYOUT.sellZone.x, pos.z - LAYOUT.sellZone.z) <= LAYOUT.sellZone.radius ||
-      Math.hypot(pos.x - LAYOUT.sellZoneWest.x, pos.z - LAYOUT.sellZoneWest.z) <= LAYOUT.sellZoneWest.radius
-    );
+    const spot = LAYOUT.tables[product];
+    return Math.hypot(pos.x - spot.x, pos.z - spot.z) <= 2.9;
   }
 
-  /* ---------------- Market containers ----------------
-   * One designated container per product (wheat bin, egg crates, apple
-   * crate, milk rack, pumpkin pile), each holding DROP_AREA_CAPACITY
-   * (100) units. Unloading is unconditional: standing in the white ring
-   * flies each carried good to its matching container whether or not any
-   * customer wants it. Customers then buy from the matching container
-   * (even while the player is elsewhere); payment lands on the cash pad. */
+  private playerAtAnyTable(): boolean {
+    return (Object.keys(PRODUCTS) as ProductId[]).some((id) => this.playerAtTable(id));
+  }
+
+  /* ---------------- Market tables ----------------
+   * One table per product beside its field gate, each holding
+   * DROP_AREA_CAPACITY (100) units of stock on/under the tabletop.
+   * Unloading is unconditional: standing at the matching table flies
+   * each carried good of that product onto it whether or not any
+   * customer wants it. Customers queue in front of the table and buy
+   * from its stock (even while the player is elsewhere); payment
+   * lands on the cash pad beside that table. */
 
   private counterStockTotal(): number {
     return Object.values(this.save.counterStock).reduce((sum, n) => sum + n, 0);
@@ -2818,12 +2937,16 @@ export class Game {
     return room;
   }
 
+  /** Point on a table's tabletop (stock pile side), with jitter. */
   private containerPoint(product: ProductId, jitter = 0): THREE.Vector3 {
-    const spot = LAYOUT.containers[product];
+    const spot = LAYOUT.tables[product];
+    const side = this.tableGateSide(product);
+    const along = ((jitter % 3) - 1) * 0.38;
+    const across = ((Math.floor(jitter / 3) % 3) - 1) * 0.3;
     return new THREE.Vector3(
-      spot.x + ((jitter % 3) - 1) * 0.38,
-      1.25,
-      spot.z + ((Math.floor(jitter / 3) % 3) - 1) * 0.38,
+      spot.x + side.x * (0.55 + along) + spot.qx * across,
+      1.45,
+      spot.z + side.z * (0.55 + along) + spot.qz * across,
     );
   }
 
@@ -2837,16 +2960,15 @@ export class Game {
       const locked = !this.fieldUnlocked(def.id);
       container.lockGroup.visible = locked && stock <= 0;
       container.laneMesh.visible = !locked;
+      container.ringMesh.visible = !locked;
+      container.cashPadGroup.visible = !locked;
       // Pile visibly grows with stock: up to 9 items in a 3x3 grid.
       const shown = stock <= 0 ? 0 : Math.min(9, 1 + Math.floor((stock - 1) / 4));
       for (let i = 0; i < shown; i++) {
         const item = this.acquireItem(container.product);
-        item.scale.setScalar(0.72);
-        item.position.set(
-          container.x + ((i % 3) - 1) * 0.42,
-          0.78 + Math.floor(i / 6) * 0.34,
-          container.z + ((Math.floor(i / 3) % 3) - 1) * 0.42,
-        );
+        item.scale.setScalar(0.66);
+        const pt = this.containerPoint(container.product, i);
+        item.position.set(pt.x, 1.32 + Math.floor(i / 6) * 0.32, pt.z);
         item.rotation.y = (i % 4) * 0.4;
         this.scene.add(item);
         container.displayItems.push(item);
@@ -2867,19 +2989,24 @@ export class Game {
     this.serveCustomersFromContainers();
   }
 
-  /** Fly carried goods to their matching containers — no demand required. */
+  /** Fly carried goods onto their matching table — no demand required.
+   *  Only the product whose table you're standing at unloads. */
   private depositToContainers(): void {
-    if (this.depositTimerMs > 0 || !this.playerInSellZone()) return;
+    if (this.depositTimerMs > 0) return;
     const carried = this.carryingTotal();
     if (carried <= 0) return;
+    const atTable = (Object.keys(PRODUCTS) as ProductId[]).filter(
+      (id) => this.carrying[id] > 0 && this.playerAtTable(id),
+    );
+    if (atTable.length === 0) return;
 
-    // Pick from the top of the stack, skipping products whose own
-    // container is full so everything else still unloads.
+    // Pick from the top of the stack, only goods for this table.
     const roomLeft = new Map<ProductId, number>();
     const items: ProductId[] = [];
     const maxBatch = Math.min(carried, Math.max(2, Math.ceil(carried / 5)), 8);
     for (let i = this.carryingOrder.length - 1; i >= 0 && items.length < maxBatch; i--) {
       const product = this.carryingOrder[i];
+      if (!atTable.includes(product)) continue;
       const room = roomLeft.get(product) ?? this.containerRoom(product);
       if (room <= 0) continue;
       roomLeft.set(product, room - 1);
@@ -2891,13 +3018,13 @@ export class Game {
       if (this.counterBlockedTimerMs <= 0) {
         this.counterBlockedTimerMs = 3000;
         const full = Object.values(PRODUCTS)
-          .filter((def) => this.carrying[def.id] > 0 && this.containerRoom(def.id) <= 0)
+          .filter((def) => atTable.includes(def.id) && this.containerRoom(def.id) <= 0)
           .map((def) => `${def.icon} ${def.name} ${this.containerCapacity()}/${this.containerCapacity()}`)
           .join(' · ');
         const pos = this.player.group.position;
         this.floatText(
           new THREE.Vector3(pos.x, 3.4, pos.z),
-          `🧺 Container full — ${full} · wait for customers to buy`,
+          `🧺 Table full — ${full} · wait for customers to buy`,
           '#c62828',
         );
         this.audio.denied();
@@ -2962,9 +3089,9 @@ export class Game {
     const stock = this.save.counterStock[customer.product];
     const batch = Math.min(customer.remaining, stock, Math.max(2, Math.ceil(stock / 5)), 8);
     this.save.counterStock[customer.product] -= batch;
-    this.pendingCash += Math.round(priceFor(def, this.save.levels) * priceMultiplierFor(this.placeableCounts()) * batch);
-    this.pendingCashUnits += batch;
-    this.cashPadUnits += batch;
+    this.pendingCash[customer.product] += Math.round(priceFor(def, this.save.levels) * priceMultiplierFor(this.placeableCounts()) * batch);
+    this.pendingCashUnits[customer.product] += batch;
+    this.cashPadUnits[customer.product] += batch;
     customer.remaining -= batch;
     customer.patienceMs = Math.min(
       customer.maxPatienceMs,
@@ -3005,40 +3132,42 @@ export class Game {
     this.updateHint();
   }
 
-  private addToCashPile(value: number): void {
-    this.cashPileValue += value;
-    this.deployCashBundles(value);
-    const pos = new THREE.Vector3(LAYOUT.cashPad.x, 1.9, LAYOUT.cashPad.z);
+  private addToCashPile(product: ProductId, value: number): void {
+    this.cashPileValue[product] += value;
+    this.deployCashBundles(product, value);
+    const pad = this.cashPadPoint(product);
+    const pos = new THREE.Vector3(pad.x, 1.9, pad.z);
     this.floatText(
       pos,
-      `💰 $${this.cashPileValue} on the cash pad`,
+      `💰 $${this.cashPileValue[product]} by the ${PRODUCTS[product].icon} table`,
       '#2b8a3e',
     );
   }
 
   /** Completed orders deploy cash stacks onto the pad, staggered drop-ins. */
-  private deployCashBundles(addedValue: number): void {
+  private deployCashBundles(product: ProductId, addedValue: number): void {
+    const pad = this.cashPadPoint(product);
     // Visual bundles are pooled/capped for performance; the drop area
     // itself holds up to DROP_AREA_CAPACITY units (cashPadUnits).
-    const room = Math.max(0, 36 - this.activeCashBundles.length);
+    const room = Math.max(0, 24 - this.activeCashBundles[product].length);
     const deployCount = Math.min(room, Math.max(1, Math.min(4, Math.ceil(addedValue / 14))));
     if (deployCount <= 0) {
-      this.burst(new THREE.Vector3(LAYOUT.cashPad.x, 0.8, LAYOUT.cashPad.z), 0xffd43b, 8, 0.7);
+      this.burst(new THREE.Vector3(pad.x, 0.8, pad.z), 0xffd43b, 8, 0.7);
       return;
     }
     for (let i = 0; i < deployCount; i++) {
-      const index = this.activeCashBundles.length;
+      const index = this.activeCashBundles[product].length;
       const col = index % 3;
       const row = Math.floor(index / 3) % 2;
       const layer = Math.floor(index / 6);
       const target = new THREE.Vector3(
-        LAYOUT.cashPad.x + (col - 1) * 0.68,
+        pad.x + (col - 1) * 0.6,
         0.14 + layer * 0.26,
-        LAYOUT.cashPad.z + (row - 0.5) * 0.44,
+        pad.z + (row - 0.5) * 0.4,
       );
       const bundle = this.acquireBundle();
       bundle.rotation.y = (index % 3 - 1) * 0.16;
-      this.activeCashBundles.push(bundle);
+      this.activeCashBundles[product].push(bundle);
       const from = target.clone();
       from.x += Math.sin(index * 2.1) * 0.35;
       from.y += 3.1 + i * 0.22;
@@ -3074,32 +3203,38 @@ export class Game {
   }
 
   private updateCashCollection(): void {
-    if (this.cashPileValue <= 0) return;
+    if (this.totalCashPile() <= 0) return;
     const pos = this.player.group.position;
-    const dist = Math.hypot(pos.x - LAYOUT.cashPad.x, pos.z - LAYOUT.cashPad.z);
-    if (dist > TUNING.selling.cashCollectRadius) return;
+    // Collect whichever table's pad the player is standing on.
+    const product = (Object.keys(PRODUCTS) as ProductId[]).find((id) => {
+      if (this.cashPileValue[id] <= 0) return false;
+      const pad = this.cashPadPoint(id);
+      return Math.hypot(pos.x - pad.x, pos.z - pad.z) <= TUNING.selling.cashCollectRadius;
+    });
+    if (!product) return;
+    const pad = this.cashPadPoint(product);
 
-    const value = this.cashPileValue;
-    this.cashPileValue = 0;
+    const value = this.cashPileValue[product];
+    this.cashPileValue[product] = 0;
     // Units still being bought stay counted until their cash lands.
-    this.cashPadUnits = this.pendingCashUnits;
+    this.cashPadUnits[product] = this.pendingCashUnits[product];
     this.refreshContainerDisplays();
     this.refreshUi();
     this.audio.served();
     this.floatText(new THREE.Vector3(pos.x, 3.2, pos.z), `+$${value}`);
-    this.burst(new THREE.Vector3(LAYOUT.cashPad.x, 0.7, LAYOUT.cashPad.z), 0x51cf66, 14, 0.9);
+    this.burst(new THREE.Vector3(pad.x, 0.7, pad.z), 0x51cf66, 14, 0.9);
 
     // If bundles are still dropping in, cancel those effects so the same
     // object isn't driven by two animations at once.
-    const bundleSet = new Set<THREE.Object3D>(this.activeCashBundles);
+    const bundleSet = new Set<THREE.Object3D>(this.activeCashBundles[product]);
     for (let i = this.effects.length - 1; i >= 0; i--) {
       if (!bundleSet.has(this.effects[i].object)) continue;
       this.releaseShadow(this.effects[i].shadow);
       this.effects.splice(i, 1);
     }
 
-    const bundles = [...this.activeCashBundles];
-    this.activeCashBundles.length = 0;
+    const bundles = [...this.activeCashBundles[product]];
+    this.activeCashBundles[product].length = 0;
     const visualCount = Math.max(bundles.length, Math.min(9, Math.max(6, Math.ceil(value / 10))));
     const target = this.hudMoneyWorldTarget();
     let remaining = value;
@@ -3109,9 +3244,9 @@ export class Game {
       const from = object.position.clone();
       if (!isBundle) {
         from.set(
-          LAYOUT.cashPad.x + Math.sin(i * 2.4) * 0.45,
+          pad.x + Math.sin(i * 2.4) * 0.45,
           0.55 + (i % 3) * 0.16,
-          LAYOUT.cashPad.z + Math.cos(i * 1.9) * 0.35,
+          pad.z + Math.cos(i * 1.9) * 0.35,
         );
       }
       const chunk = i === visualCount - 1 ? remaining : Math.floor(value / visualCount);
@@ -3435,16 +3570,19 @@ export class Game {
     this.customers = [];
     this.syncHelpers(); // crew resets with the run (defaultSave: none)
     this.helperAssignTimerMs = 0;
-    this.pendingCash = 0;
-    this.pendingCashUnits = 0;
-    this.cashPileValue = 0;
-    this.cashPadUnits = 0;
+    for (const id of Object.keys(PRODUCTS) as ProductId[]) {
+      this.pendingCash[id] = 0;
+      this.pendingCashUnits[id] = 0;
+      this.cashPileValue[id] = 0;
+      this.cashPadUnits[id] = 0;
+    }
     this.refreshContainerDisplays();
     this.popupQueue.clear();
     this.clearEffects();
-    for (const bundle of this.activeCashBundles) this.releasePooledObject(bundle, 'bundle');
-    this.activeCashBundles.length = 0;
-    this.cashPileGroup.clear();
+    for (const id of Object.keys(PRODUCTS) as ProductId[]) {
+      for (const bundle of this.activeCashBundles[id]) this.releasePooledObject(bundle, 'bundle');
+      this.activeCashBundles[id].length = 0;
+    }
     this.eggStock = 0;
     for (const producer of this.producers) {
       producer.stock = 0;
@@ -3503,7 +3641,7 @@ export class Game {
     if (this.save.angryGauge >= 100 && !this.gameOver) {
       this.triggerGameOver(
         'Your customers got too angry waiting for their orders and stormed off. ' +
-          'Keep the containers stocked and serve orders to bring the angry gauge down.',
+          'Keep the tables stocked and serve orders to bring the angry gauge down.',
         '😠',
         '↻ Start new game',
       );
@@ -3549,8 +3687,8 @@ export class Game {
       queuedProducts: this.customers
         .filter((c) => c.state !== 'leaving')
         .map((c) => c.product),
-      cashOnPad: this.cashPileValue,
-      pendingCash: this.pendingCash,
+      cashOnPad: this.totalCashPile(),
+      pendingCash: this.totalPendingCash(),
       dropAreaUnits: this.counterStockTotal(),
       dropAreaCapacity: this.containerCapacity() * Object.keys(PRODUCTS).length,
       counterStock: this.save.counterStock,
@@ -3576,7 +3714,7 @@ export class Game {
         .map((product) => `${product.icon}×${this.carrying[product.id]}`)
         .join(' ');
       this.triggerGameOver(
-        `Your backpack is full (${goods}), their market containers are full ` +
+        `Your backpack is full (${goods}), the market tables are full ` +
           `(${this.containerCapacity()}/${this.containerCapacity()} each) with nothing selling, ` +
           `there's no cash to collect, and you don't have enough money to expand.`,
       );
@@ -3621,22 +3759,24 @@ export class Game {
         .filter((def) => this.carrying[def.id] > 0)
         .map((def) => `${def.icon} ${this.containerCapacity()}/${this.containerCapacity()}`)
         .join(' · ');
-      hint = `🧺 Container full (${full}) — wait for customers to buy`;
+      hint = `🧺 Table full (${full}) — wait for customers to buy`;
     } else if (total >= this.capacity()) {
-      hint = this.playerInSellZone()
-        ? '🧺 Unloading into the containers…'
-        : '🎒 BACKPACK FULL — unload at the containers (white ring), no customer needed!';
-    } else if (this.cashPileValue > 0) {
-      hint = `💰 Walk over the cash pile to collect $${this.cashPileValue}!`;
-    } else if (total > 0 && this.playerInSellZone()) {
-      hint = '🧺 Unloading — each good flies to its own container';
+      hint = this.playerAtAnyTable()
+        ? '🧺 Unloading onto the table…'
+        : '🎒 BACKPACK FULL — unload at the matching table by its field gate, no customer needed!';
+    } else if (this.totalCashPile() > 0) {
+      const richest = this.richestCashPad()!;
+      hint = `💰 Collect $${this.cashPileValue[richest]} beside the ${PRODUCTS[richest].icon} table!`;
+    } else if (total > 0 && this.playerAtAnyTable()) {
+      hint = '🧺 Unloading onto the table — customers buy from here';
     } else if (total > 0) {
-      hint = '🧺 Take goods to the containers (white ring) to unload';
+      const carried = Object.values(PRODUCTS).find((def) => this.carrying[def.id] > 0)!;
+      hint = `🧺 Take ${carried.icon} to the ${carried.name.split(' ')[0]} table by its field gate to unload`;
     } else if (this.cheapestUnpaidField() && this.save.money >= this.cheapestUnpaidField()!.fieldPrice) {
       const def = this.cheapestUnpaidField()!;
       hint = `🔒 ${def.icon} ${def.fieldName} $${def.fieldPrice} — stand on the gold pad at its gate to buy it`;
     } else if (stock > 0) {
-      hint = `🧺 Containers stocked (${stock} goods) — customers are buying; harvest more 🌾`;
+      hint = `🧺 Tables stocked (${stock} goods) — customers are buying; harvest more 🌾`;
     } else {
       hint = `Drag on the ${this.save.joystickSide} side to move · 🌾 wheat field is through the west gate`;
     }
@@ -4587,9 +4727,9 @@ export class Game {
     const pos = this.player.group.position;
     if (!step) return { x: pos.x, z: pos.z };
     switch (step.target) {
-      case 'wheat': return { x: -19.5, z: -11 };
-      case 'truck': return { x: LAYOUT.sellZone.x, z: LAYOUT.sellZone.z };
-      case 'cashPad': return { x: LAYOUT.cashPad.x, z: LAYOUT.cashPad.z };
+      case 'wheat': return { x: -27, z: -18 };
+      case 'truck': return { x: LAYOUT.tables.wheat.x, z: LAYOUT.tables.wheat.z };
+      case 'cashPad': return this.cashPadPoint('wheat');
       case 'stall': return { x: LAYOUT.stall.x - 1.5, z: LAYOUT.stall.z };
       case 'coop': return { x: FIELDS.egg.pad!.x, z: FIELDS.egg.pad!.z };
       case 'forestGate': return { x: FOREST_LOTS[0].gate.x, z: FOREST_LOTS[0].gate.z };
@@ -4604,7 +4744,7 @@ export class Game {
       case 'move': return this.movedDistance > 3;
       case 'harvest': return this.carrying.wheat > 0 || this.counterStockTotal() > 0 || this.save.customersServed > 0;
       case 'fill': return this.carryingTotal() >= 5 || this.counterStockTotal() > 0 || this.save.customersServed > 0;
-      case 'sell': return this.counterStockTotal() > 0 || this.save.customersServed > 0 || this.cashPileValue > 0 || this.pendingCash > 0;
+      case 'sell': return this.counterStockTotal() > 0 || this.save.customersServed > 0 || this.totalCashPile() > 0 || this.totalPendingCash() > 0;
       case 'cash': return this.save.money > 0 || this.save.totalEarned > 0;
       case 'upgrade': return Object.values(this.save.levels).some((level) => level > 0);
       case 'buyfield': return this.fieldUnlocked('egg');
@@ -4631,7 +4771,7 @@ export class Game {
 
     // First-time contextual hints (after / alongside the quest chain).
     if (this.carryingTotal() >= this.capacity()) {
-      this.seenHintOnce('backpack-full', '🎒 Backpack full!', 'Unload at the containers (white ring) — each product has its own bin, no customer needed.');
+      this.seenHintOnce('backpack-full', '🎒 Backpack full!', 'Unload at the matching table by its field gate — each product has its own table, no customer needed.');
     }
 
     if (this.save.tutorialDone) {
