@@ -66,6 +66,12 @@ external art or audio assets. Progress saves to `localStorage`.
   price sign at the gate, each field's obstacles stay inside its own
   fence, and an outer property-boundary fence encloses the whole farm.
   Gates are the only way in or out of any area.
+- Watch the **😠 angry gauge** (top right): customers waiting past a short
+  grace period fill it gradually, and one leaving unserved jumps it up.
+  It fills slowly at first and faster every farm level. Completing orders
+  brings it back down — relief scales with level at the same rate the
+  fill does, and higher-value products calm customers more. At **100%**
+  the customers revolt and the run ends.
 - Watch the **🎒 FULL** indicator: if your backpack is full of goods nobody
   in line wants, there's no cash to collect, and you can't afford a bigger
   stack, the run ends — restart fresh from the Game Over screen.

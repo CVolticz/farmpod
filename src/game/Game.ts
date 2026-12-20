@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  ANGRY_GAUGE,
   COMBAT,
   CREATURES,
   DROP_AREA_CAPACITY,
@@ -9,6 +10,9 @@ import {
   LEVELS,
   PRODUCTS,
   TUNING,
+  angryFillPerSecFor,
+  angryLeaveChunkFor,
+  angryServeReliefFor,
   containerCapacityBonusFor,
   emptyPlaceableCounts,
   levelDefFor,
@@ -266,6 +270,8 @@ interface Customer {
   remaining: number;
   patienceMs: number;
   maxPatienceMs: number;
+  /** Time spent in the waiting state — feeds the angry gauge past grace. */
+  waitedMs: number;
   state: CustomerState;
   bubble: Bubble;
   exit: THREE.Vector3;
@@ -385,6 +391,9 @@ export class Game {
   private paused = false;
   private gameOver = false;
   private deadlockTimerMs = 0;
+  /** One warning toast per climb past the threshold (hysteresis re-arm). */
+  private angryWarningArmed = true;
+  private angryPersistTimerMs = 0;
 
   private player: Person;
   private playerVelocity = new THREE.Vector3();
@@ -577,6 +586,33 @@ export class Game {
     (window as unknown as { __farmpodToast?: unknown }).__farmpodToast = {
       show: (title: string, sub: string) => this.ui.showBanner(title, sub),
       state: () => this.ui.toastDebug(),
+    };
+    this.angryWarningArmed = this.save.angryGauge < ANGRY_GAUGE.warningThreshold;
+    this.ui.setAngryGauge(this.save.angryGauge);
+    // Diagnostics hook (gauge tuning is otherwise slow to observe live).
+    (window as unknown as { __farmpodAngry?: unknown }).__farmpodAngry = {
+      state: () => ({
+        gauge: this.save.angryGauge,
+        level: this.save.level,
+        fillPerSecPerCustomer: angryFillPerSecFor(this.save.level),
+        leaveChunk: angryLeaveChunkFor(this.save.level),
+        waitingPastGrace: this.customers.filter(
+          (c) => c.state === 'waiting' && c.waitedMs > ANGRY_GAUGE.graceMs,
+        ).length,
+        gameOver: this.gameOver,
+        customers: this.customers.map((c) => ({
+          product: c.product,
+          state: c.state,
+          waitedMs: Math.round(c.waitedMs),
+          x: Math.round(c.person.group.position.x * 10) / 10,
+          z: Math.round(c.person.group.position.z * 10) / 10,
+        })),
+      }),
+      set: (value: number) => this.setAngryGauge(value),
+      reliefFor: (product: ProductId) => angryServeReliefFor(this.save.level, product),
+      // Step gameplay logic without rendering (headless software WebGL
+      // runs far slower than real time, so waits are impractical there).
+      step: (seconds: number) => this.debugStep(seconds),
     };
     // Music (and the AudioContext) may only start after a user gesture.
     document.addEventListener('pointerdown', () => this.audio.unlock());
@@ -1901,6 +1937,7 @@ export class Game {
       remaining: qty,
       patienceMs: maxPatienceMs,
       maxPatienceMs,
+      waitedMs: 0,
       state: 'entering',
       bubble,
       exit: new THREE.Vector3(CUSTOMER_GATE.x, 0, CUSTOMER_GATE.z - 0.7),
@@ -1908,6 +1945,7 @@ export class Game {
   }
 
   private sendCustomerAway(customer: Customer, happy: boolean): void {
+    if (customer.state === 'leaving') return;
     customer.state = 'leaving';
     customer.bubble.setText(happy ? '😍' : '💢');
     if (happy) {
@@ -1917,6 +1955,8 @@ export class Game {
       this.burst(pos, 0xffd43b);
     } else {
       this.audio.leave();
+      // Leaving unserved is the big anger jump.
+      this.addAngryGauge(angryLeaveChunkFor(this.save.level));
     }
     // Any partially-paid order still pays out to the cash pile.
     if (this.pendingCash > 0) {
@@ -1957,6 +1997,7 @@ export class Game {
         if (index === 0) faceDirection(customer.person, 1, -0.4, deltaSec);
       }
       if (customer.state === 'waiting') {
+        customer.waitedMs += deltaSec * 1000;
         customer.patienceMs -= deltaSec * 1000;
         const ratio = customer.patienceMs / customer.maxPatienceMs;
         customer.bubble.setText(
@@ -2322,6 +2363,9 @@ export class Game {
     if (customer.remaining <= 0) {
       this.save.customersServed += 1;
       this.addXp(TUNING.xp.perOrderServed);
+      // Completed orders calm the crowd — relief scales with farm level
+      // (same factor as fill speed) and with product value.
+      this.addAngryGauge(-angryServeReliefFor(this.save.level, customer.product));
       this.sendCustomerAway(customer, true);
     }
     this.refreshUi();
@@ -2742,6 +2786,9 @@ export class Game {
     this.audio.muted = muted;
     this.gameOver = false;
     this.deadlockTimerMs = 0;
+    this.angryWarningArmed = true;
+    this.angryPersistTimerMs = 0;
+    this.ui.setAngryGauge(0); // new run starts calm (defaultSave gauge = 0)
     this.ui.hideGameOver();
     this.cancelJoystick();
     this.carrying = Object.fromEntries(
@@ -2795,6 +2842,70 @@ export class Game {
     this.updateHint();
   }
 
+  /* ----------------------------- Angry gauge ----------------------------- */
+
+  /** Set the gauge (clamped 0–100), update HUD, fire hint/warning/game-over. */
+  private applyAngryGauge(value: number, persistNow: boolean): void {
+    this.save.angryGauge = Math.max(0, Math.min(100, value));
+    this.ui.setAngryGauge(this.save.angryGauge);
+    if (this.save.angryGauge >= ANGRY_GAUGE.hintThreshold) {
+      this.seenHintOnce(
+        'angry-gauge',
+        '😠 Customers are getting angry',
+        'Waiting customers fill the angry gauge — serve orders to bring it down. At 100% it\'s game over!',
+      );
+    }
+    if (this.save.angryGauge <= ANGRY_GAUGE.warningRearm) {
+      this.angryWarningArmed = true;
+    } else if (this.angryWarningArmed && this.save.angryGauge >= ANGRY_GAUGE.warningThreshold) {
+      this.angryWarningArmed = false;
+      this.ui.showBanner(
+        '😠 Customers are furious!',
+        'Serve orders fast — if the angry gauge hits 100%, it\'s game over.',
+      );
+      this.audio.leave();
+    }
+    if (persistNow) this.persist();
+    if (this.save.angryGauge >= 100 && !this.gameOver) {
+      this.triggerGameOver(
+        'Your customers got too angry waiting for their orders and stormed off. ' +
+          'Keep the containers stocked and serve orders to bring the angry gauge down.',
+        '😠',
+        '↻ Start new game',
+      );
+    }
+  }
+
+  private addAngryGauge(delta: number): void {
+    if (this.gameOver || delta === 0) return;
+    this.applyAngryGauge(this.save.angryGauge + delta, true);
+  }
+
+  private setAngryGauge(value: number): void {
+    this.applyAngryGauge(value, true);
+  }
+
+  /** Gradual fill from customers waiting past the grace period. */
+  private updateAngryGauge(deltaSec: number): void {
+    const waitingPastGrace = this.customers.filter(
+      (c) => c.state === 'waiting' && c.waitedMs > ANGRY_GAUGE.graceMs,
+    ).length;
+    if (waitingPastGrace > 0) {
+      const counted = Math.min(waitingPastGrace, ANGRY_GAUGE.maxCustomersCounted);
+      const fill = angryFillPerSecFor(this.save.level) * counted * deltaSec;
+      this.applyAngryGauge(this.save.angryGauge + fill, false);
+      // Persist the creeping gauge about once a second, not every frame.
+      this.angryPersistTimerMs += deltaSec * 1000;
+      if (this.angryPersistTimerMs >= 1000) {
+        this.angryPersistTimerMs = 0;
+        this.persist();
+      }
+    } else if (this.save.angryGauge >= 100 && !this.gameOver) {
+      // A save loaded at 100% ends the run even with nobody waiting.
+      this.applyAngryGauge(100, true);
+    }
+  }
+
   /* ----------------------------- Deadlock / game over ----------------------------- */
 
   private updateDeadlock(deltaMs: number): void {
@@ -2825,25 +2936,31 @@ export class Game {
     // Grace period: the stuck condition must hold continuously, so a
     // customer arriving or cash landing can still rescue the run.
     this.deadlockTimerMs += deltaMs;
-    if (this.deadlockTimerMs >= 2500) this.triggerGameOver();
+    if (this.deadlockTimerMs >= 2500) {
+      const goods = Object.values(PRODUCTS)
+        .filter((product) => this.carrying[product.id] > 0)
+        .map((product) => `${product.icon}×${this.carrying[product.id]}`)
+        .join(' ');
+      this.triggerGameOver(
+        `Your backpack is full (${goods}), their market containers are full ` +
+          `(${this.containerCapacity()}/${this.containerCapacity()} each) with nothing selling, ` +
+          `there's no cash to collect, and you don't have enough money to expand.`,
+      );
+    }
   }
 
-  private triggerGameOver(): void {
+  private triggerGameOver(reason: string, icon = '🎒', restartLabel = '↻ Restart fresh run'): void {
     if (this.gameOver) return;
     this.gameOver = true;
     this.deadlockTimerMs = 0;
     this.cancelJoystick();
     this.audio.leave();
-    const goods = Object.values(PRODUCTS)
-      .filter((product) => this.carrying[product.id] > 0)
-      .map((product) => `${product.icon}×${this.carrying[product.id]}`)
-      .join(' ');
     this.ui.showGameOver(
-      `Your backpack is full (${goods}), their market containers are full ` +
-        `(${this.containerCapacity()}/${this.containerCapacity()} each) with nothing selling, ` +
-        `there's no cash to collect, and you don't have enough money to expand.`,
+      reason,
       this.save.totalEarned,
       this.save.customersServed,
+      icon,
+      restartLabel,
     );
     this.persist();
   }
@@ -3916,6 +4033,25 @@ export class Game {
     void deltaSec;
   }
 
+  /** Diagnostics only: advance customer/selling/gauge logic in fixed
+   *  steps without rendering. Not used by gameplay. */
+  private debugStep(seconds: number): void {
+    const stepSec = 0.05;
+    for (let t = 0; t < seconds && !this.gameOver; t += stepSec) {
+      this.updateEggs(stepSec * 1000);
+      this.updateProducers(stepSec * 1000);
+      this.updateSelling(stepSec * 1000);
+      this.updateCustomers(stepSec);
+      this.updateAngryGauge(stepSec);
+      this.spawnTimerMs -= stepSec * 1000;
+      if (this.spawnTimerMs <= 0) {
+        this.spawnCustomer();
+        this.spawnTimerMs =
+          TUNING.customers.spawnIntervalMs / patienceMultiplierFor(this.placeableCounts());
+      }
+    }
+  }
+
   /* ----------------------------- Loop ----------------------------- */
 
   private frame(): void {
@@ -3942,6 +4078,7 @@ export class Game {
       this.updateSelling(deltaSec * 1000);
       this.updateCashCollection();
       this.updateCustomers(deltaSec);
+      this.updateAngryGauge(deltaSec);
       this.updateFieldPurchases(deltaSec * 1000);
       this.updatePlaceables(deltaSec * 1000);
       this.updateForest(deltaSec);

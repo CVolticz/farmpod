@@ -436,6 +436,75 @@ export const TUNING = {
   },
 } as const;
 
+/* ---------------- Customer angry gauge ---------------- */
+
+/**
+ * The angry gauge (0–100%) is the run's pressure clock. It fills while
+ * customers wait past a grace period and jumps when one leaves unserved;
+ * completing an order relieves it, so good service keeps it down. Fill
+ * is slow at Lv1 and speeds up every farm level. At 100% the customers
+ * revolt — game over.
+ */
+export const ANGRY_GAUGE = {
+  /** Waiting this long is free — no fill during the grace period. */
+  graceMs: 12000,
+  /** %/sec per customer waiting past grace, at farm level 1. */
+  baseFillPerSecPerCustomer: 0.09,
+  /** Fill-rate growth per farm level above 1 (Lv9 = 4.2× the Lv1 rate). */
+  fillGrowthPerLevel: 0.4,
+  /** At most this many waiting customers feed the gauge at once. */
+  maxCustomersCounted: 3,
+  /** Gauge jump when a customer leaves unserved, at farm level 1. */
+  leaveChunkBase: 5,
+  /** Extra leave jump per farm level above 1 (Lv9 = +15). */
+  leaveChunkPerLevel: 1.25,
+  /**
+   * Gauge relief for completing an order — the way back down. Scales
+   * with farm level by the SAME factor as fill speed (so relief keeps
+   * pace as pressure rises) and with product value: pricier goods make
+   * customers happier. See angryServeReliefFor.
+   */
+  serveReliefBase: 2.5,
+  /** Cap so one luxury order can't wipe the gauge at high level. */
+  serveReliefCap: 30,
+  /** One warning toast when crossing this; re-arms below warningRearm. */
+  warningThreshold: 70,
+  warningRearm: 60,
+  /** First-time hint once the gauge first reaches this. */
+  hintThreshold: 10,
+} as const;
+
+/** Shared level scaling: fill speed AND serve relief both multiply by
+ *  this, so bringing the gauge down keeps pace with it rising. */
+export function angryLevelScaleFor(level: number): number {
+  return 1 + ANGRY_GAUGE.fillGrowthPerLevel * Math.max(0, level - 1);
+}
+
+/** Gauge fill rate (%/sec) for ONE customer waiting past grace. */
+export function angryFillPerSecFor(level: number): number {
+  return ANGRY_GAUGE.baseFillPerSecPerCustomer * angryLevelScaleFor(level);
+}
+
+/**
+ * Gauge relief for completing an order of this product:
+ *   2.5 × levelScale × √(basePrice / wheatPrice), capped at 30.
+ * Wheat (Lv1) relieves 2.5 — about 28s of one customer's fill, the
+ * same offset at every level since both sides share levelScale.
+ * Flower bouquets relieve ~3.2× wheat at any level.
+ */
+export function angryServeReliefFor(level: number, product: ProductId): number {
+  const valueFactor = Math.sqrt(PRODUCTS[product].basePrice / PRODUCTS.wheat.basePrice);
+  return Math.min(
+    ANGRY_GAUGE.serveReliefCap,
+    ANGRY_GAUGE.serveReliefBase * angryLevelScaleFor(level) * valueFactor,
+  );
+}
+
+/** Gauge jump when a customer leaves unserved at this farm level. */
+export function angryLeaveChunkFor(level: number): number {
+  return ANGRY_GAUGE.leaveChunkBase + ANGRY_GAUGE.leaveChunkPerLevel * Math.max(0, level - 1);
+}
+
 /** Derived stats from upgrade levels — single source of truth for effects. */
 export function capacityFor(levels: Record<UpgradeId, number>): number {
   return TUNING.player.baseCapacity + levels.backpack * TUNING.player.capacityPerBackpackLevel;

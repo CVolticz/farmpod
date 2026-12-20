@@ -170,7 +170,8 @@ body {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
   text-align: center;
   line-height: 1.25;
-  max-width: calc(100vw - 24px);
+  /* Leave room for the level pill (left) and angry gauge (right). */
+  max-width: min(560px, calc(100vw - 380px));
 }
 
 /* ---------- Upgrade bottom sheet ---------- */
@@ -675,6 +676,70 @@ body {
   white-space: nowrap;
 }
 
+/* ---------- Customer angry gauge ---------- */
+
+.angry-wrap {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 58px);
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(64, 32, 16, 0.72);
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  padding: 5px 10px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
+.angry-icon {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.angry-bar {
+  width: 84px;
+  height: 10px;
+  background: rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.angry-fill {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #ffa726, #fb8c00);
+  border-radius: 999px;
+  transition: width 0.25s linear;
+}
+
+.angry-text {
+  color: #fff;
+  font-weight: 800;
+  font-size: 12px;
+  white-space: nowrap;
+  min-width: 32px;
+}
+
+.angry-wrap.danger {
+  border-color: rgba(229, 57, 53, 0.9);
+  animation: angry-pulse 0.7s ease infinite;
+}
+
+@keyframes angry-pulse {
+  50% {
+    transform: scale(1.07);
+    box-shadow: 0 0 0 5px rgba(229, 57, 53, 0.35);
+  }
+}
+
+@media (max-width: 560px) {
+  .angry-bar {
+    width: 56px;
+  }
+}
+
 .level-banner {
   position: absolute;
   top: calc(env(safe-area-inset-top, 0px) + 150px);
@@ -727,6 +792,7 @@ body {
 @media (max-width: 560px) {
   .hint {
     top: calc(env(safe-area-inset-top, 0px) + 104px);
+    max-width: calc(100vw - 24px);
   }
   .xp-bar {
     width: 68px;

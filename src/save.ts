@@ -43,6 +43,8 @@ export interface SaveState {
   paidFields: Record<ProductId, boolean>;
   tutorialStep: number;
   tutorialDone: boolean;
+  /** Customer angry gauge, 0–100. At 100 the run ends. */
+  angryGauge: number;
   seenHints: string[];
   /** Upgrade items placed on pads in cleared forest lots. */
   placeables: PlacedItem[];
@@ -150,6 +152,7 @@ export function defaultSave(): SaveState {
     ) as Record<ProductId, boolean>,
     tutorialStep: 0,
     tutorialDone: false,
+    angryGauge: 0,
     seenHints: [],
     placeables: [],
   };
@@ -230,6 +233,11 @@ export function loadSave(): SaveState {
       tutorialStep:
         typeof parsed.tutorialStep === 'number' ? Math.max(0, Math.floor(parsed.tutorialStep)) : 0,
       tutorialDone: parsed.tutorialDone === true,
+      // Old saves have no gauge — start calm at 0.
+      angryGauge:
+        typeof parsed.angryGauge === 'number' && Number.isFinite(parsed.angryGauge)
+          ? Math.max(0, Math.min(100, parsed.angryGauge))
+          : 0,
       seenHints: Array.isArray(parsed.seenHints)
         ? parsed.seenHints.filter((h): h is string => typeof h === 'string')
         : [],

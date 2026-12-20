@@ -82,11 +82,17 @@ export class GameUi {
   private joystickRightBtn: HTMLButtonElement;
   private restartConfirm: HTMLElement;
   private gameOverEl: HTMLElement;
+  private gameOverIcon: HTMLElement;
   private gameOverReason: HTMLElement;
   private gameOverStats: HTMLElement;
+  private gameOverRestartBtn: HTMLButtonElement;
   private levelBadge: HTMLElement;
   private xpFill: HTMLElement;
   private xpText: HTMLElement;
+  private angryWrap: HTMLElement;
+  private angryFill: HTMLElement;
+  private angryText: HTMLElement;
+  private lastAngryShown = -1;
   private levelBanner: HTMLElement;
   private levelBannerTitle: HTMLElement;
   private levelBannerSub: HTMLElement;
@@ -134,6 +140,11 @@ export class GameUi {
         <span class="level-badge" id="level-badge">Lv 1</span>
         <span class="xp-bar"><span class="xp-fill" id="xp-fill"></span></span>
         <span class="xp-text" id="xp-text">0 XP</span>
+      </div>
+      <div class="angry-wrap" id="angry-wrap" role="progressbar" aria-label="Customer anger" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <span class="angry-icon">😠</span>
+        <span class="angry-bar"><span class="angry-fill" id="angry-fill"></span></span>
+        <span class="angry-text" id="angry-text">0%</span>
       </div>
       <div class="resource-wrap">
         <span class="pill resource-pill" id="resources">🪵 0 · 🪨 0 · ⛏️ 0</span>
@@ -228,7 +239,7 @@ export class GameUi {
       </div>
       <div class="game-over" id="game-over" role="alertdialog" aria-label="Game over" hidden>
         <div class="game-over-card">
-          <div class="game-over-icon">🎒</div>
+          <div class="game-over-icon" id="game-over-icon">🎒</div>
           <h2>Game Over</h2>
           <p class="game-over-reason" id="game-over-reason"></p>
           <div class="game-over-stats" id="game-over-stats"></div>
@@ -273,8 +284,13 @@ export class GameUi {
     this.joystickRightBtn = get<HTMLButtonElement>('joystick-right-btn');
     this.restartConfirm = get('restart-confirm');
     this.gameOverEl = get('game-over');
+    this.gameOverIcon = get('game-over-icon');
     this.gameOverReason = get('game-over-reason');
     this.gameOverStats = get('game-over-stats');
+    this.gameOverRestartBtn = get<HTMLButtonElement>('game-over-restart-btn');
+    this.angryWrap = get('angry-wrap');
+    this.angryFill = get('angry-fill');
+    this.angryText = get('angry-text');
     this.levelBadge = get('level-badge');
     this.xpFill = get('xp-fill');
     this.xpText = get('xp-text');
@@ -395,7 +411,37 @@ export class GameUi {
     this.callbacks.onPanelToggle(anyOpen);
   }
 
-  showGameOver(reason: string, totalEarned: number, customersServed: number): void {
+  /**
+   * Customer angry gauge (0–100). Called directly, not via update(),
+   * so the bar can move smoothly without rebuilding the panels.
+   * Fill goes orange → red; the pill pulses above 70%.
+   */
+  setAngryGauge(value: number): void {
+    const clamped = Math.max(0, Math.min(100, value));
+    // Skip DOM writes for sub-tenth changes (called every frame).
+    if (Math.abs(clamped - this.lastAngryShown) < 0.1 && this.lastAngryShown >= 0) return;
+    this.lastAngryShown = clamped;
+    this.angryFill.style.width = `${clamped}%`;
+    this.angryFill.style.background =
+      clamped > 70
+        ? 'linear-gradient(90deg, #f4511e, #e53935)'
+        : clamped > 40
+          ? 'linear-gradient(90deg, #fb8c00, #f4511e)'
+          : 'linear-gradient(90deg, #ffa726, #fb8c00)';
+    this.angryText.textContent = `${Math.round(clamped)}%`;
+    this.angryWrap.classList.toggle('danger', clamped > 70);
+    this.angryWrap.setAttribute('aria-valuenow', String(Math.round(clamped)));
+  }
+
+  showGameOver(
+    reason: string,
+    totalEarned: number,
+    customersServed: number,
+    icon = '🎒',
+    restartLabel = '↻ Restart fresh run',
+  ): void {
+    this.gameOverIcon.textContent = icon;
+    this.gameOverRestartBtn.textContent = restartLabel;
     this.gameOverReason.textContent = reason;
     this.gameOverStats.innerHTML =
       `<div><strong>$${totalEarned}</strong><span>earned</span></div>` +
