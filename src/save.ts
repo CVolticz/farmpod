@@ -1,7 +1,6 @@
 import {
   FOREST_LOTS,
   HELPER_UPGRADES,
-  MAX_LEVEL,
   PLACEABLES,
   PRODUCTS,
   UPGRADES,
@@ -198,9 +197,13 @@ export function loadSave(): SaveState {
       typeof parsed.xp === 'number' && Number.isFinite(parsed.xp)
         ? Math.max(0, Math.floor(parsed.xp))
         : 0;
+    // Levels are endless; XP is the source of truth, so a save that
+    // sat at the old Lv9 cap with XP to spare levels up on load. The
+    // stored level only wins if it's ahead (legacy saves), clamped
+    // to a corruption guard far past anything the XP curve allows.
     let level =
       typeof parsed.level === 'number' && Number.isFinite(parsed.level)
-        ? Math.min(MAX_LEVEL, Math.max(1, Math.floor(parsed.level)))
+        ? Math.min(200, Math.max(1, Math.floor(parsed.level)))
         : levelForXp(xp);
     level = Math.max(level, levelForXp(xp));
     // Legacy saves: the old coop upgrade / level-unlocked fields migrate

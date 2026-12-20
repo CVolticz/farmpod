@@ -144,9 +144,10 @@ export interface LevelDef {
 }
 
 /**
- * Level table: XP thresholds and titles. Add a row to extend
- * progression; add a product/field via PRODUCTS (fieldPrice) plus a
- * field/producer in Game.ts.
+ * Authored level table (Lv1–9): XP thresholds and titles tied to the
+ * field ladder. Levels are ENDLESS past this table — see LEVEL_CURVE
+ * below; there is no max farm level. Add a product/field via PRODUCTS
+ * (fieldPrice) plus a field/producer in Game.ts.
  */
 export const LEVELS: LevelDef[] = [
   {
@@ -205,24 +206,109 @@ export const LEVELS: LevelDef[] = [
   },
 ];
 
-export const MAX_LEVEL = LEVELS[LEVELS.length - 1].level;
+/**
+ * Endless progression past the authored table. Each level beyond Lv9
+ * costs 18% more XP than the level before it (Lv9→10 = 708 XP on top
+ * of the 600 XP Lv8→9 step), so levels keep coming but each one is a
+ * bigger achievement: Lv10 at 3,108 XP, Lv15 at ~9,100, Lv20 at
+ * ~22,800, Lv30 at ~125,000. No cap.
+ */
+export const LEVEL_CURVE = {
+  /** Last authored level; the formula takes over above it. */
+  authoredTopLevel: LEVELS[LEVELS.length - 1].level,
+  /** XP step into the authored top level (Lv8→9), the curve's seed. */
+  seedStepXp:
+    LEVELS[LEVELS.length - 1].xpRequired - LEVELS[LEVELS.length - 2].xpRequired,
+  /** Each endless level costs this × the previous level's step. */
+  stepGrowth: 1.18,
+} as const;
+
+/** Titles for endless levels; the last one repeats forever. */
+const ENDLESS_TITLES = [
+  'Market Gardener', // Lv10
+  'Valley Farmer',
+  'County Fair Champion',
+  'Regional Supplier',
+  'Farm Tycoon',
+  'Agricultural Magnate',
+  'Harvest Legend',
+  'Golden Acres Baron',
+  'Empire Builder',
+  'Farm Sovereign',
+  'Living Legend', // Lv20
+  'Eternal Farmer', // Lv21+
+];
+
+/** Cumulative XP required to reach `level` (any level ≥ 1, no cap). */
+export function xpRequiredForLevel(level: number): number {
+  const lv = Math.max(1, Math.floor(level));
+  if (lv <= LEVEL_CURVE.authoredTopLevel) return LEVELS[lv - 1].xpRequired;
+  const top = LEVELS[LEVELS.length - 1];
+  const n = lv - LEVEL_CURVE.authoredTopLevel;
+  const g = LEVEL_CURVE.stepGrowth;
+  // Sum of geometric steps: seed·g + seed·g² + … + seed·gⁿ
+  const extra = (LEVEL_CURVE.seedStepXp * g * (Math.pow(g, n) - 1)) / (g - 1);
+  return Math.round(top.xpRequired + extra);
+}
 
 export function levelDefFor(level: number): LevelDef {
-  return LEVELS[Math.min(Math.max(level, 1), MAX_LEVEL) - 1];
+  const lv = Math.max(1, Math.floor(level));
+  if (lv <= LEVEL_CURVE.authoredTopLevel) return LEVELS[lv - 1];
+  const title =
+    ENDLESS_TITLES[Math.min(lv - LEVEL_CURVE.authoredTopLevel - 1, ENDLESS_TITLES.length - 1)];
+  return {
+    level: lv,
+    xpRequired: xpRequiredForLevel(lv),
+    title,
+    unlockLabel:
+      lv <= 13
+        ? 'Customer demand for premium goods keeps growing — keep those tables stocked!'
+        : 'Your farm empire grows — let the helpers run it while you expand 👑',
+  };
 }
 
 export function levelForXp(xp: number): number {
+  const safeXp = Number.isFinite(xp) ? Math.max(0, xp) : 0;
   let level = 1;
   for (const def of LEVELS) {
-    if (xp >= def.xpRequired) level = def.level;
+    if (safeXp >= def.xpRequired) level = def.level;
   }
+  if (level < LEVEL_CURVE.authoredTopLevel) return level;
+  // Invert the geometric curve, then nudge to the exact boundary.
+  const top = LEVELS[LEVELS.length - 1];
+  const g = LEVEL_CURVE.stepGrowth;
+  const ratio =
+    1 + ((safeXp - top.xpRequired) * (g - 1)) / (LEVEL_CURVE.seedStepXp * g);
+  level = LEVEL_CURVE.authoredTopLevel + Math.max(0, Math.floor(Math.log(ratio) / Math.log(g)));
+  while (xpRequiredForLevel(level + 1) <= safeXp) level++;
+  while (level > LEVEL_CURVE.authoredTopLevel && xpRequiredForLevel(level) > safeXp) level--;
   return level;
 }
 
-/** XP still needed for the next level, or null at max level. */
-export function xpToNextLevel(xp: number): number | null {
-  const next = LEVELS.find((def) => xp < def.xpRequired);
-  return next ? next.xpRequired - xp : null;
+/** XP still needed for the next level. Always a next level — no cap. */
+export function xpToNextLevel(xp: number): number {
+  const safeXp = Number.isFinite(xp) ? Math.max(0, xp) : 0;
+  return xpRequiredForLevel(levelForXp(safeXp) + 1) - safeXp;
+}
+
+/**
+ * How farm level scales gameplay. Levels are endless, so every
+ * multiplier they feed is capped — late game keeps the pressure and
+ * premium demand of a high level without spiralling past playable.
+ */
+export const LEVEL_SCALING = {
+  /** Non-wheat demand weight growth per level (Lv9 = 2.44×). */
+  demandGrowthPerLevel: 0.18,
+  /** Demand weight ceiling, reached around Lv13. */
+  demandMultiplierCap: 3,
+} as const;
+
+/** Demand weight multiplier for non-wheat products at this level. */
+export function demandMultiplierFor(level: number): number {
+  return Math.min(
+    LEVEL_SCALING.demandMultiplierCap,
+    1 + LEVEL_SCALING.demandGrowthPerLevel * Math.max(0, level - 1),
+  );
 }
 
 export type UpgradeId = 'backpack' | 'boots' | 'harvester' | 'prices';
@@ -458,12 +544,17 @@ export const ANGRY_GAUGE = {
   baseFillPerSecPerCustomer: 0.09,
   /** Fill-rate growth per farm level above 1 (Lv9 = 4.2× the Lv1 rate). */
   fillGrowthPerLevel: 0.4,
+  /** Level-scale ceiling (levels are endless): fill AND relief both
+   *  stop growing here, around Lv14, so pressure stays playable. */
+  levelScaleCap: 6,
   /** At most this many waiting customers feed the gauge at once. */
   maxCustomersCounted: 3,
   /** Gauge jump when a customer leaves unserved, at farm level 1. */
   leaveChunkBase: 5,
   /** Extra leave jump per farm level above 1 (Lv9 = +15). */
   leaveChunkPerLevel: 1.25,
+  /** Leave-jump ceiling, reached around Lv13. */
+  leaveChunkCap: 20,
   /**
    * Gauge relief for completing an order — the way back down. Scales
    * with farm level by the SAME factor as fill speed (so relief keeps
@@ -481,9 +572,13 @@ export const ANGRY_GAUGE = {
 } as const;
 
 /** Shared level scaling: fill speed AND serve relief both multiply by
- *  this, so bringing the gauge down keeps pace with it rising. */
+ *  this, so bringing the gauge down keeps pace with it rising — at
+ *  every level, including past the cap, since both sides share it. */
 export function angryLevelScaleFor(level: number): number {
-  return 1 + ANGRY_GAUGE.fillGrowthPerLevel * Math.max(0, level - 1);
+  return Math.min(
+    ANGRY_GAUGE.levelScaleCap,
+    1 + ANGRY_GAUGE.fillGrowthPerLevel * Math.max(0, level - 1),
+  );
 }
 
 /** Gauge fill rate (%/sec) for ONE customer waiting past grace. */
@@ -508,7 +603,10 @@ export function angryServeReliefFor(level: number, product: ProductId): number {
 
 /** Gauge jump when a customer leaves unserved at this farm level. */
 export function angryLeaveChunkFor(level: number): number {
-  return ANGRY_GAUGE.leaveChunkBase + ANGRY_GAUGE.leaveChunkPerLevel * Math.max(0, level - 1);
+  return Math.min(
+    ANGRY_GAUGE.leaveChunkCap,
+    ANGRY_GAUGE.leaveChunkBase + ANGRY_GAUGE.leaveChunkPerLevel * Math.max(0, level - 1),
+  );
 }
 
 /** Derived stats from upgrade levels — single source of truth for effects. */

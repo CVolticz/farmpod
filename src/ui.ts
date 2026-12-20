@@ -50,7 +50,7 @@ export interface UiState {
   level: number;
   xp: number;
   xpCurrentLevel: number;
-  xpNextLevel: number | null;
+  xpNextLevel: number;
   customersServed: number;
   resources: Record<ResourceId, number>;
   weapon: WeaponId;
@@ -556,15 +556,11 @@ export class GameUi {
       this.qualityBtns[quality].setAttribute('aria-pressed', String(selected));
     });
     this.levelBadge.textContent = `Lv ${state.level}`;
-    if (state.xpNextLevel === null) {
-      this.xpFill.style.width = '100%';
-      this.xpText.textContent = `${state.xp} XP · MAX`;
-    } else {
-      const span = Math.max(1, state.xpNextLevel - state.xpCurrentLevel);
-      const progress = Math.min(1, Math.max(0, (state.xp - state.xpCurrentLevel) / span));
-      this.xpFill.style.width = `${Math.round(progress * 100)}%`;
-      this.xpText.textContent = `${state.xp}/${state.xpNextLevel} XP`;
-    }
+    // Levels are endless — there is always a next level to fill toward.
+    const span = Math.max(1, state.xpNextLevel - state.xpCurrentLevel);
+    const progress = Math.min(1, Math.max(0, (state.xp - state.xpCurrentLevel) / span));
+    this.xpFill.style.width = `${Math.round(progress * 100)}%`;
+    this.xpText.textContent = `${state.xp}/${state.xpNextLevel} XP`;
     this.moneyEl.textContent = String(state.money);
     this.panelMoney.textContent = `$${state.money}`;
     this.muteBtn.textContent = state.muted ? '🔇' : '🔊';

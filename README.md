@@ -70,6 +70,10 @@ external art or audio assets. Progress saves to `localStorage`.
   Customers only order products from fields you own. **Level up** by
   selling (+2 XP per item, +12 XP per completed order) — levels grow
   customer demand for pricier goods, but they don't unlock fields.
+  Levels are **endless** (no max level): past Lv9 each level costs 18%
+  more XP than the one before (Lv10 at 3,108 XP, Lv20 at ~22,800),
+  with new titles along the way. The demand boost and angry-gauge
+  pressure level off at high levels so late game stays playable.
 
   The farm is **big**: a 40×52 central **yard** inside a continuous
   perimeter fence, with wide dirt lanes, the barn and forge spread out,

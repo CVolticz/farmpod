@@ -9,7 +9,6 @@ import {
   FOREST_LOTS,
   HELPER_UPGRADES,
   HELPERS,
-  LEVELS,
   PRODUCTS,
   TUNING,
   angryFillPerSecFor,
@@ -20,8 +19,10 @@ import {
   helperCarryFor,
   helperCost,
   helperSpeedFor,
+  demandMultiplierFor,
   levelDefFor,
   levelForXp,
+  xpRequiredForLevel,
   patienceMultiplierFor,
   placeableCost,
   priceMultiplierFor,
@@ -1691,8 +1692,8 @@ export class Game {
       joystickSide: this.save.joystickSide,
       level: this.save.level,
       xp: this.save.xp,
-      xpCurrentLevel: levelDefFor(this.save.level).xpRequired,
-      xpNextLevel: LEVELS[this.save.level]?.xpRequired ?? null,
+      xpCurrentLevel: xpRequiredForLevel(this.save.level),
+      xpNextLevel: xpRequiredForLevel(this.save.level + 1),
       customersServed: this.save.customersServed,
       resources: { ...this.save.resources },
       weapon: this.save.weapon,
@@ -2095,7 +2096,7 @@ export class Game {
     );
     if (available.length === 0) return null;
     const weightOf = (p: (typeof available)[number]) =>
-      p.orderWeight * (p.id === 'wheat' ? 1 : 1 + 0.18 * (this.save.level - 1));
+      p.orderWeight * (p.id === 'wheat' ? 1 : demandMultiplierFor(this.save.level));
     const totalWeight = available.reduce((sum, p) => sum + weightOf(p), 0);
     let roll = Math.random() * totalWeight;
     let chosen = available[0];
