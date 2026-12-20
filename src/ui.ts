@@ -22,6 +22,7 @@ export interface UiCallbacks {
   onCraft: (id: WeaponId) => void;
   onRestart: () => void;
   onToggleMute: () => void;
+  onMusicChange: (on: boolean) => void;
   onJoystickSideChange: (side: JoystickSide) => void;
   onQualityChange: (quality: QualitySetting) => void;
   onSkipTutorial: () => void;
@@ -37,6 +38,7 @@ export interface UiState {
   dropAreaCapacity: number;
   levels: Record<UpgradeId, number>;
   muted: boolean;
+  musicOn: boolean;
   joystickSide: JoystickSide;
   level: number;
   xp: number;
@@ -89,6 +91,9 @@ export class GameUi {
   private levelBannerTitle: HTMLElement;
   private levelBannerSub: HTMLElement;
   private bannerTimer: number | undefined;
+  private bannerShowing = false;
+  private bannerTitle = '';
+  private bannerPending: { title: string; sub: string } | null = null;
   private forgeBtn: HTMLButtonElement;
   private craftPanel: HTMLElement;
   private craftRowsEl: HTMLElement;
@@ -99,6 +104,8 @@ export class GameUi {
   private questTextEl: HTMLElement;
   private questDotsEl: HTMLElement;
   private qualityBtns: Record<QualitySetting, HTMLButtonElement>;
+  private musicOnBtn: HTMLButtonElement;
+  private musicOffBtn: HTMLButtonElement;
   private lastStateKey = '';
   craftOpen = false;
   private panelMoney: HTMLElement;
@@ -196,6 +203,16 @@ export class GameUi {
             <button class="segment-btn" id="quality-low-btn">Low</button>
           </div>
         </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <span class="setting-name">🎵 Music</span>
+            <div class="setting-desc">Calm farming music, generated in-game. Separate from the sound-effects mute.</div>
+          </div>
+          <div class="segmented" role="group" aria-label="Music">
+            <button class="segment-btn" id="music-on-btn" aria-pressed="true">On</button>
+            <button class="segment-btn" id="music-off-btn" aria-pressed="false">Off</button>
+          </div>
+        </div>
         <div class="setting-row restart-row">
           <div class="setting-info">
             <span class="setting-name">Restart run</span>
@@ -246,6 +263,8 @@ export class GameUi {
       high: get<HTMLButtonElement>('quality-high-btn'),
       low: get<HTMLButtonElement>('quality-low-btn'),
     };
+    this.musicOnBtn = get<HTMLButtonElement>('music-on-btn');
+    this.musicOffBtn = get<HTMLButtonElement>('music-off-btn');
     this.upgradeBtn = get<HTMLButtonElement>('upgrade-btn');
     this.scrim = get('scrim');
     this.panel = get('panel');
@@ -278,6 +297,8 @@ export class GameUi {
     get<HTMLButtonElement>('settings-close-btn').addEventListener('click', () => this.setSettings(false));
     this.joystickLeftBtn.addEventListener('click', () => this.callbacks.onJoystickSideChange('left'));
     this.joystickRightBtn.addEventListener('click', () => this.callbacks.onJoystickSideChange('right'));
+    this.musicOnBtn.addEventListener('click', () => this.callbacks.onMusicChange(true));
+    this.musicOffBtn.addEventListener('click', () => this.callbacks.onMusicChange(false));
     (Object.keys(this.qualityBtns) as QualitySetting[]).forEach((quality) => {
       this.qualityBtns[quality].addEventListener('click', () => this.callbacks.onQualityChange(quality));
     });
@@ -390,18 +411,53 @@ export class GameUi {
     this.showBanner(`⭐ Level ${level} — ${title}!`, unlockLabel);
   }
 
+  /** One small toast at a time: repeats coalesce (timer restarts),
+   *  a different toast queues behind it (max one pending, latest wins)
+   *  instead of stacking or replacing mid-read. */
   showBanner(title: string, sub: string): void {
+    if (this.bannerShowing) {
+      if (title === this.bannerTitle) {
+        this.armBannerTimer(); // coalesce repeat
+      } else {
+        this.bannerPending = { title, sub };
+      }
+      return;
+    }
+    this.displayBanner(title, sub);
+  }
+
+  private displayBanner(title: string, sub: string): void {
+    this.bannerShowing = true;
+    this.bannerTitle = title;
     this.levelBannerTitle.textContent = title;
     this.levelBannerSub.textContent = sub;
+    this.levelBannerSub.hidden = !sub;
     this.levelBanner.hidden = false;
     this.levelBanner.classList.remove('show');
     void this.levelBanner.offsetWidth;
     this.levelBanner.classList.add('show');
+    this.armBannerTimer();
+  }
+
+  private armBannerTimer(): void {
     window.clearTimeout(this.bannerTimer);
     this.bannerTimer = window.setTimeout(() => {
-      this.levelBanner.hidden = true;
-      this.levelBanner.classList.remove('show');
-    }, 3400);
+      const pending = this.bannerPending;
+      this.bannerPending = null;
+      if (pending) {
+        this.displayBanner(pending.title, pending.sub);
+      } else {
+        this.bannerShowing = false;
+        this.bannerTitle = '';
+        this.levelBanner.hidden = true;
+        this.levelBanner.classList.remove('show');
+      }
+    }, 2200);
+  }
+
+  /** Observable toast state for diagnostics/tests. */
+  toastDebug(): { showing: boolean; queued: boolean; title: string } {
+    return { showing: this.bannerShowing, queued: this.bannerPending !== null, title: this.bannerTitle };
   }
 
   setHint(text: string): void {
@@ -451,6 +507,10 @@ export class GameUi {
     this.moneyEl.textContent = String(state.money);
     this.panelMoney.textContent = `$${state.money}`;
     this.muteBtn.textContent = state.muted ? '🔇' : '🔊';
+    this.musicOnBtn.classList.toggle('selected', state.musicOn);
+    this.musicOffBtn.classList.toggle('selected', !state.musicOn);
+    this.musicOnBtn.setAttribute('aria-pressed', String(state.musicOn));
+    this.musicOffBtn.setAttribute('aria-pressed', String(!state.musicOn));
     const joystickOnLeft = state.joystickSide === 'left';
     this.joystickLeftBtn.classList.toggle('selected', joystickOnLeft);
     this.joystickRightBtn.classList.toggle('selected', !joystickOnLeft);

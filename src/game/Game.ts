@@ -495,6 +495,10 @@ export class Game {
   constructor(container: HTMLElement, uiRoot: HTMLElement) {
     this.save = loadSave();
     this.audio.muted = this.save.muted;
+    this.audio.setMusicEnabled(this.save.musicOn);
+    // Diagnostics hook (music state is otherwise inaudible headless).
+    (window as unknown as { __farmpodMusic?: () => unknown }).__farmpodMusic = () =>
+      this.audio.musicDebug();
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -545,6 +549,7 @@ export class Game {
       onCraft: (id) => this.craftWeapon(id),
       onRestart: () => this.restartRun(),
       onToggleMute: () => this.toggleMute(),
+      onMusicChange: (on) => this.setMusicOn(on),
       onJoystickSideChange: (side) => this.setJoystickSide(side),
       onQualityChange: (quality) => this.setQuality(quality),
       onSkipTutorial: () => {
@@ -562,8 +567,19 @@ export class Game {
     this.applyQuality();
     document.addEventListener('visibilitychange', () => {
       this.visibilityPaused = document.hidden;
-      if (document.hidden) this.cancelJoystick();
+      if (document.hidden) {
+        this.cancelJoystick();
+        this.audio.pauseMusic();
+      } else {
+        this.audio.resumeMusic();
+      }
     });
+    (window as unknown as { __farmpodToast?: unknown }).__farmpodToast = {
+      show: (title: string, sub: string) => this.ui.showBanner(title, sub),
+      state: () => this.ui.toastDebug(),
+    };
+    // Music (and the AudioContext) may only start after a user gesture.
+    document.addEventListener('pointerdown', () => this.audio.unlock());
     this.refreshFieldStates(true);
     this.spawnCustomer();
     this.spawnTimerMs = 1600;
@@ -1432,7 +1448,7 @@ export class Game {
     if (this.save.money < def.fieldPrice) {
       if (this.gateHold?.kind === 'field') this.gateHold = null;
       if (this.fieldBlockedTimerMs <= 0) {
-        this.fieldBlockedTimerMs = 1800;
+        this.fieldBlockedTimerMs = 3000;
         this.floatText(
           new THREE.Vector3(pos.x, 3.4, pos.z),
           `🔒 ${def.icon} ${def.fieldName} $${def.fieldPrice} — you have $${this.save.money}`,
@@ -1487,6 +1503,7 @@ export class Game {
       dropAreaCapacity: this.containerCapacity() * Object.keys(PRODUCTS).length,
       levels: { ...this.save.levels },
       muted: this.save.muted,
+      musicOn: this.save.musicOn,
       joystickSide: this.save.joystickSide,
       level: this.save.level,
       xp: this.save.xp,
@@ -1738,6 +1755,12 @@ export class Game {
   }
 
   private floatText(position: THREE.Vector3, message: string, color = '#2b8a3e'): void {
+    // Cap simultaneous popups so parallel drops never flood the screen.
+    while (this.floatTexts.length >= 3) {
+      const oldest = this.floatTexts.shift()!;
+      this.scene.remove(oldest.sprite);
+      disposeSprite(oldest.sprite);
+    }
     const sprite = createFloatText(message, color);
     sprite.position.copy(position);
     this.scene.add(sprite);
@@ -1764,13 +1787,17 @@ export class Game {
   private flushPopups(deltaSec: number): void {
     this.popupTimer -= deltaSec;
     if (this.popupQueue.size === 0 || this.popupTimer > 0) return;
-    for (const popup of this.popupQueue.values()) {
+    // At most two popups per flush; the rest keep aggregating in queue.
+    let flushed = 0;
+    for (const [key, popup] of this.popupQueue) {
+      if (flushed >= 2) break;
       const pos = popup.pos.clone();
       pos.y += 0.6;
       this.floatText(pos, `+${popup.count} ${popup.icon}`, popup.color);
+      this.popupQueue.delete(key);
+      flushed += 1;
     }
-    this.popupQueue.clear();
-    this.popupTimer = 0.45;
+    this.popupTimer = 0.85;
   }
 
   private dropItem(
@@ -2205,7 +2232,7 @@ export class Game {
     if (items.length === 0) {
       // Never a silent no-op: name the full container(s), throttled.
       if (this.counterBlockedTimerMs <= 0) {
-        this.counterBlockedTimerMs = 1800;
+        this.counterBlockedTimerMs = 3000;
         const full = Object.values(PRODUCTS)
           .filter((def) => this.carrying[def.id] > 0 && this.containerRoom(def.id) <= 0)
           .map((def) => `${def.icon} ${def.name} ${this.containerCapacity()}/${this.containerCapacity()}`)
@@ -2467,6 +2494,14 @@ export class Game {
     this.refreshUi();
   }
 
+  private setMusicOn(on: boolean): void {
+    this.save.musicOn = on;
+    this.audio.unlock(); // the toggle tap itself is the user gesture
+    this.audio.setMusicEnabled(on);
+    this.persist();
+    this.refreshUi();
+  }
+
   private setJoystickSide(side: JoystickSide): void {
     this.save.joystickSide = side;
     this.cancelJoystick();
@@ -2619,10 +2654,6 @@ export class Game {
     }
     this.pendingPlacement = id;
     this.refreshPlaceables();
-    this.ui.showBanner(
-      `${def.icon} Placing ${def.name} ($${cost})`,
-      'Walk to a glowing pad in a cleared forest lot and stand on it.',
-    );
     this.refreshUi();
     this.updateHint();
     return true;
@@ -2687,7 +2718,7 @@ export class Game {
         this.pendingPlacement = null;
         this.audio.upgrade();
         this.burst(new THREE.Vector3(pad.x, 1.6, pad.z), 0xffd43b, 20, 1);
-        this.ui.showBanner(`${def.icon} ${def.name} placed!`, def.description);
+        this.floatText(new THREE.Vector3(pad.x, 2.6, pad.z), `${def.icon} placed!`, '#2b8a3e');
         this.refreshPlaceables();
         this.persist();
         this.refreshUi();
@@ -2698,11 +2729,12 @@ export class Game {
   }
 
   private restartRun(): void {
-    const { joystickSide, muted, quality, tutorialStep, tutorialDone, seenHints } = this.save;
+    const { joystickSide, muted, musicOn, quality, tutorialStep, tutorialDone, seenHints } = this.save;
     clearSave();
     this.save = defaultSave();
     this.save.joystickSide = joystickSide;
     this.save.muted = muted;
+    this.save.musicOn = musicOn;
     this.save.quality = quality;
     this.save.tutorialStep = tutorialStep;
     this.save.tutorialDone = tutorialDone;
@@ -3091,10 +3123,10 @@ export class Game {
     for (let i = this.floatTexts.length - 1; i >= 0; i--) {
       const float = this.floatTexts[i];
       float.t += deltaSec;
-      float.sprite.position.y += deltaSec * 1.35;
+      float.sprite.position.y += deltaSec * 1.1;
       const material = float.sprite.material as THREE.SpriteMaterial;
-      material.opacity = Math.max(0, 1 - float.t / 1.05);
-      if (float.t >= 1.05) {
+      material.opacity = Math.max(0, 1 - float.t / 0.85);
+      if (float.t >= 0.85) {
         this.scene.remove(float.sprite);
         disposeSprite(float.sprite);
         this.floatTexts.splice(i, 1);
@@ -3850,20 +3882,6 @@ export class Game {
     if (this.carryingTotal() >= this.capacity()) {
       this.seenHintOnce('backpack-full', '🎒 Backpack full!', 'Unload at the containers (white ring) — each product has its own bin, no customer needed.');
     }
-    const nearForge = Math.hypot(pos.x - LAYOUT.forge.x, pos.z - LAYOUT.forge.z) < 3.4;
-    if (nearForge) {
-      this.seenHintOnce('forge', '⚒️ The Forge', 'Tap ⚒️ up top to craft stronger axes and swords from forest resources.');
-    }
-    const creatureNear = this.lots.some(
-      (lot) =>
-        this.save.lots[lot.def.id] === 'open' &&
-        lot.creatures.some(
-          (c) => c.alive && Math.hypot(pos.x - c.group.position.x, pos.z - c.group.position.z) < 6,
-        ),
-    );
-    if (creatureNear) {
-      this.seenHintOnce('creature', '🐗 Wild creature!', 'You swing automatically. Watch your hearts — run away to heal.');
-    }
 
     if (this.save.tutorialDone) {
       this.beaconRing.visible = false;
@@ -3880,7 +3898,6 @@ export class Game {
     }
     if (this.save.tutorialStep >= TUTORIAL_STEPS.length) {
       this.save.tutorialDone = true;
-      this.ui.showBanner('🎓 Tutorial complete!', 'Expand the farm, clear forest lots, and craft better weapons.');
       advanced = true;
     }
     if (advanced) {
@@ -3902,6 +3919,7 @@ export class Game {
   /* ----------------------------- Loop ----------------------------- */
 
   private frame(): void {
+    this.audio.update();
     const rawDelta = this.clock.getDelta();
     const deltaSec = Math.min(rawDelta, 0.05);
     if (rawDelta > 0) {

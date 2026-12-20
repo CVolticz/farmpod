@@ -69,9 +69,14 @@ external art or audio assets. Progress saves to `localStorage`.
 - Watch the **🎒 FULL** indicator: if your backpack is full of goods nobody
   in line wants, there's no cash to collect, and you can't afford a bigger
   stack, the run ends — restart fresh from the Game Over screen.
+- **🎵 Calm farming music** plays in the background — an original loop
+  generated in-game with WebAudio (plucked pentatonic melody over soft pad
+  chords, no audio files, nothing to license). It starts after your first
+  tap, fades in under the sound effects, and has its own **Music On/Off**
+  toggle in ⚙️ Settings, independent of the 🔊 sound-effects mute.
 - **⚙️ Settings** also has a **Restart** button (with confirmation). Restarting
   resets money, backpack, upgrades, level/XP, bought fields (no refunds)
-  and progress, but keeps your joystick side and mute settings.
+  and progress, but keeps your joystick side, mute and music settings.
 - New players get a **step-by-step quest guide** (banner + bouncing arrow on
   the target, Skip button) covering moving, harvesting, selling, upgrades,
   buying your first field, forest lots, crafting, and expanding further

@@ -22,6 +22,8 @@ export interface SaveState {
   money: number;
   levels: Record<UpgradeId, number>;
   muted: boolean;
+  /** Calm background music on/off (independent of the SFX mute). */
+  musicOn: boolean;
   joystickSide: JoystickSide;
   level: number;
   xp: number;
@@ -128,6 +130,7 @@ export function defaultSave(): SaveState {
     money: 0,
     levels,
     muted: false,
+    musicOn: true,
     joystickSide: 'right',
     level: 1,
     xp: 0,
@@ -185,6 +188,7 @@ export function loadSave(): SaveState {
       money: typeof parsed.money === 'number' ? Math.max(0, Math.floor(parsed.money)) : 0,
       levels,
       muted: parsed.muted === true,
+      musicOn: parsed.musicOn !== false,
       joystickSide: parsed.joystickSide === 'left' ? 'left' : 'right',
       level,
       xp,
