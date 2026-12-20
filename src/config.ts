@@ -338,7 +338,7 @@ export const UPGRADES: UpgradeDef[] = [
     id: 'boots',
     name: 'Swift Boots',
     icon: '🥾',
-    description: '+12% move speed',
+    description: '+6% move speed (max +60%)',
     baseCost: 70,
     costGrowth: 1.6,
     maxLevel: 10,
@@ -486,7 +486,10 @@ export const DROP_AREA_CAPACITY = 100;
 export const TUNING = {
   player: {
     baseSpeed: 6.6, // world units / sec (bigger farm, longer lanes)
-    speedPerBootsLevel: 0.12,
+    // Swift Boots: +6%/level, hard-capped at +60% total (max 10.56 u/s).
+    // Was +12%/level uncapped (+120%, 14.52 u/s at max) — felt too fast.
+    speedPerBootsLevel: 0.06,
+    maxBootsSpeedBoost: 0.6,
     baseCapacity: 10,
     capacityPerBackpackLevel: 6,
     radius: 0.34, // forgiving footprint — slides past props instead of snagging
@@ -615,7 +618,11 @@ export function capacityFor(levels: Record<UpgradeId, number>): number {
 }
 
 export function speedFor(levels: Record<UpgradeId, number>): number {
-  return TUNING.player.baseSpeed * (1 + levels.boots * TUNING.player.speedPerBootsLevel);
+  const boost = Math.min(
+    Math.max(0, levels.boots) * TUNING.player.speedPerBootsLevel,
+    TUNING.player.maxBootsSpeedBoost,
+  );
+  return TUNING.player.baseSpeed * (1 + boost);
 }
 
 export function harvestRadiusFor(levels: Record<UpgradeId, number>): number {
