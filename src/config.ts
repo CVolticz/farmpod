@@ -429,7 +429,13 @@ export const TUNING = {
     perOrderServed: 12,
   },
   customers: {
-    maxQueue: 4,
+    /** Customers line up at their product's station (container), not one
+     *  central queue. Each station lane holds this many. */
+    perStationQueue: 3,
+    /** Total concurrent customers with one station open; each extra paid
+     *  station adds 2, capped — more stations, more footfall. */
+    baseMaxCustomers: 4,
+    maxCustomersCap: 16,
     spawnIntervalMs: 3000,
     patienceMs: 60000,
     walkSpeed: 2.6,
@@ -528,6 +534,89 @@ export function priceFor(product: ProductDef, levels: Record<UpgradeId, number>)
 
 export function upgradeCost(def: UpgradeDef, currentLevel: number): number {
   return Math.round(def.baseCost * Math.pow(def.costGrowth, currentLevel));
+}
+
+/* ---------------- Helpers (automation) ---------------- */
+
+/**
+ * Helper NPCs automate the pipeline toward a fully automated endgame:
+ * they walk from fields/producers carrying goods to the matching
+ * station container, and collect station cash from the cash pad into
+ * the player's balance. Count/speed/carry all scale so a late-game
+ * crew runs the farm without the player carrying anything — freeing
+ * the player to explore and set up more stations/farms.
+ */
+export type HelperUpgradeId = 'hire' | 'speed' | 'carry';
+
+export interface HelperUpgradeDef {
+  id: HelperUpgradeId;
+  name: string;
+  icon: string;
+  description: string;
+  baseCost: number;
+  costGrowth: number;
+  maxLevel: number;
+}
+
+export const HELPER_UPGRADES: HelperUpgradeDef[] = [
+  {
+    id: 'hire',
+    name: 'Hire Helper',
+    icon: '🤖',
+    description: 'A helper hauls goods from fields to stations and collects cash',
+    baseCost: 500,
+    costGrowth: 1.8,
+    maxLevel: 8,
+  },
+  {
+    id: 'speed',
+    name: 'Helper Boots',
+    icon: '👟',
+    description: '+10% helper move speed',
+    baseCost: 300,
+    costGrowth: 1.7,
+    maxLevel: 8,
+  },
+  {
+    id: 'carry',
+    name: 'Helper Basket',
+    icon: '🧺',
+    description: '+4 helper carrying capacity',
+    baseCost: 250,
+    costGrowth: 1.65,
+    maxLevel: 10,
+  },
+];
+
+export const HELPERS = {
+  baseSpeed: 3.6, // world units / sec (player base is 5.7)
+  speedPerLevel: 0.1,
+  baseCarry: 6,
+  carryPerLevel: 4,
+  /** Don't make a trip for fewer goods than this unless a customer waits. */
+  minLoad: 6,
+  /** Cash pile value that pulls a helper off goods duty to collect. */
+  cashCollectThreshold: 30,
+  loadMs: 600,
+} as const;
+
+/** Persisted helper crew state (old saves default to no helpers). */
+export interface HelperState {
+  count: number;
+  speedLevel: number;
+  carryLevel: number;
+}
+
+export function helperCost(def: HelperUpgradeDef, currentLevel: number): number {
+  return Math.round(def.baseCost * Math.pow(def.costGrowth, currentLevel));
+}
+
+export function helperSpeedFor(speedLevel: number): number {
+  return HELPERS.baseSpeed * (1 + speedLevel * HELPERS.speedPerLevel);
+}
+
+export function helperCarryFor(carryLevel: number): number {
+  return HELPERS.baseCarry + carryLevel * HELPERS.carryPerLevel;
 }
 
 /* ---------------- Forest lots, resources, weapons, creatures ---------------- */

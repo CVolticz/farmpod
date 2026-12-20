@@ -7,6 +7,8 @@ import {
   PLACEABLES,
   RESOURCES,
   FOREST_LOTS,
+  HELPER_UPGRADES,
+  HELPERS,
   LEVELS,
   PRODUCTS,
   TUNING,
@@ -15,6 +17,9 @@ import {
   angryServeReliefFor,
   containerCapacityBonusFor,
   emptyPlaceableCounts,
+  helperCarryFor,
+  helperCost,
+  helperSpeedFor,
   levelDefFor,
   levelForXp,
   patienceMultiplierFor,
@@ -33,6 +38,7 @@ import {
   upgradeCost,
   type CreatureType,
   type ForestLotDef,
+  type HelperUpgradeId,
   type PlaceableCounts,
   type PlaceableId,
   type ProductId,
@@ -212,12 +218,9 @@ const LAYOUT = {
   berryCrate: { x: 16.7, z: 10.1 },
   honeyCrate: { x: 1.3, z: -20.7 },
   flowerCrate: { x: 13.2, z: 20.7 },
-  queueSlots: [
-    { x: 8.4, z: 14.8 },
-    { x: 6.8, z: 16.0 },
-    { x: 5.2, z: 16.8 },
-    { x: 3.6, z: 17.2 },
-  ],
+  // No central queue: each product's container is a station with its own
+  // queue lane in front of it (see stationQueueSlot). Buying a field
+  // opens its station and customers start lining up there.
   // ~54° elevation, pulled back slightly for the roomier yard.
   cameraOffset: new THREE.Vector3(3.4, 24.0, 17.2),
 };
@@ -277,6 +280,27 @@ interface Customer {
   exit: THREE.Vector3;
 }
 
+type HelperStateName =
+  | 'idle' | 'toSource' | 'loading' | 'toStation' | 'unloading' | 'toCash' | 'collecting' | 'toHome';
+
+/** Automation NPC: hauls field/producer goods to the matching station
+ *  container and collects station cash into the player's balance. */
+interface Helper {
+  person: Person;
+  bubble: Bubble;
+  bubbleText: string;
+  stackGroup: THREE.Group;
+  state: HelperStateName;
+  product: ProductId | null;
+  carrying: number;
+  /** Where the helper physically is: the yard or a product's field.
+   *  Routes between areas pass through that field's gate. */
+  area: ProductId | 'yard';
+  waypoints: { x: number; z: number }[];
+  timerMs: number;
+  home: { x: number; z: number };
+}
+
 type EffectPoolKey = ProductId | `resource:${ResourceId}` | 'bill' | 'bundle' | 'none';
 
 interface DropEffect {
@@ -323,6 +347,8 @@ interface MarketContainer {
   group: THREE.Group;
   bubble: Bubble;
   lockGroup: THREE.Group;
+  /** Queue-lane ground strip in front of the station (paid stations). */
+  laneMesh: THREE.Mesh;
   displayItems: THREE.Group[];
 }
 
@@ -427,6 +453,8 @@ export class Game {
   private coopSign!: Bubble;
 
   private customers: Customer[] = [];
+  private helpers: Helper[] = [];
+  private helperAssignTimerMs = 0;
   private spawnTimerMs = 0;
   private spawnFromLeft = true;
   private sellTimerMs = 0;
@@ -554,6 +582,7 @@ export class Game {
 
     this.ui = new GameUi(uiRoot, {
       onBuy: (id) => this.buyUpgrade(id),
+      onBuyHelper: (id) => this.buyHelperUpgrade(id),
       onBuyPlaceable: (id) => this.buyPlaceable(id),
       onCraft: (id) => this.craftWeapon(id),
       onRestart: () => this.restartRun(),
@@ -612,6 +641,36 @@ export class Game {
       reliefFor: (product: ProductId) => angryServeReliefFor(this.save.level, product),
       // Step gameplay logic without rendering (headless software WebGL
       // runs far slower than real time, so waits are impractical there).
+      step: (seconds: number) => this.debugStep(seconds),
+    };
+    this.syncHelpers();
+    // Diagnostics hook for station queues + helper automation.
+    (window as unknown as { __farmpodStations?: unknown }).__farmpodStations = {
+      state: () => ({
+        money: this.save.money,
+        cashPile: this.cashPileValue,
+        counterStock: { ...this.save.counterStock },
+        eggStock: this.eggStock,
+        producerStock: Object.fromEntries(this.producers.map((p) => [p.product, p.stock])),
+        customers: this.customers.map((c) => ({
+          product: c.product,
+          state: c.state,
+          remaining: c.remaining,
+          x: Math.round(c.person.group.position.x * 10) / 10,
+          z: Math.round(c.person.group.position.z * 10) / 10,
+        })),
+        helpers: this.helpers.map((h) => ({
+          state: h.state,
+          product: h.product,
+          carrying: h.carrying,
+          area: h.area,
+          x: Math.round(h.person.group.position.x * 10) / 10,
+          z: Math.round(h.person.group.position.z * 10) / 10,
+        })),
+        helperUpgrades: { ...this.save.helpers },
+        helperSpeed: helperSpeedFor(this.save.helpers.speedLevel),
+        helperCarry: helperCarryFor(this.save.helpers.carryLevel),
+      }),
       step: (seconds: number) => this.debugStep(seconds),
     };
     // Music (and the AudioContext) may only start after a user gesture.
@@ -816,6 +875,22 @@ export class Game {
       shade.position.set(spot.x, 0.85, spot.z);
       lockGroup.add(shade);
       this.scene.add(lockGroup);
+      // Station queue lane: a soft ground strip where this product's
+      // customers line up (visible once the station is paid/open).
+      const laneDir = spot.x > 0 ? -1 : 1;
+      const laneMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(4.8, 1.15),
+        new THREE.MeshBasicMaterial({
+          color: 0xfff3d6,
+          transparent: true,
+          opacity: 0.4,
+          depthWrite: false,
+        }),
+      );
+      laneMesh.rotation.x = -Math.PI / 2;
+      laneMesh.position.set(spot.x + laneDir * 2.9, 0.03, spot.z + 0.1);
+      laneMesh.visible = this.fieldUnlocked(def.id);
+      this.scene.add(laneMesh);
       this.containers.set(def.id, {
         product: def.id,
         x: spot.x,
@@ -823,6 +898,7 @@ export class Game {
         group,
         bubble,
         lockGroup,
+        laneMesh,
         displayItems: [],
       });
     }
@@ -1559,6 +1635,7 @@ export class Game {
       questStep: Math.min(this.save.tutorialStep, TUTORIAL_STEPS.length),
       questTotal: TUTORIAL_STEPS.length,
       placeableCounts: this.placeableCounts(),
+      helpers: { ...this.save.helpers },
       clearedLots: this.clearedLotCount(),
       freePads: this.freePadCount(),
       pendingPlacement: this.pendingPlacement,
@@ -1884,12 +1961,55 @@ export class Game {
     }
   }
 
-  /* ----------------------------- Customers ----------------------------- */
+  /* ----------------------------- Customers / stations -----------------------------
+   * Each product's market container is a STATION with its own queue lane
+   * in front of it. Customers order a product, walk to that station, and
+   * line up there — buying a field (e.g. the egg coop) opens its station
+   * and customers start queueing at it, spreading the crowd across the
+   * yard instead of one central line. The angry gauge watches all lanes. */
 
-  private pickOrder(): { product: ProductId; qty: number } {
-    // Customers only order from paid fields (+ wheat). Farm level
+  /** Queue lane direction: east-row stations queue westward into the
+   *  yard, west-row stations queue eastward. */
+  private stationQueueDir(product: ProductId): number {
+    return LAYOUT.containers[product].x > 0 ? -1 : 1;
+  }
+
+  private stationQueueSlot(product: ProductId, index: number): { x: number; z: number } {
+    const spot = LAYOUT.containers[product];
+    const dir = this.stationQueueDir(product);
+    return {
+      x: spot.x + dir * (1.7 + index * 1.35),
+      // Slight organic stagger so lanes don't read as a rigid grid.
+      z: spot.z + (index % 2 === 0 ? 0 : 0.22),
+    };
+  }
+
+  /** Active (non-leaving) customers in one station's lane. */
+  private stationQueueCount(product: ProductId): number {
+    return this.customers.filter((c) => c.product === product && c.state !== 'leaving').length;
+  }
+
+  private unlockedStationCount(): number {
+    return Object.values(PRODUCTS).filter((p) => this.fieldUnlocked(p.id)).length;
+  }
+
+  private maxCustomers(): number {
+    return Math.min(
+      TUNING.customers.maxCustomersCap,
+      TUNING.customers.baseMaxCustomers + 2 * Math.max(0, this.unlockedStationCount() - 1),
+    );
+  }
+
+  private pickOrder(): { product: ProductId; qty: number } | null {
+    // Customers only order from paid stations (+ wheat). Farm level
     // weights demand toward pricier goods; it never gates access.
-    const available = Object.values(PRODUCTS).filter((p) => this.fieldUnlocked(p.id));
+    // Stations whose lane is full take no new customers.
+    const available = Object.values(PRODUCTS).filter(
+      (p) =>
+        this.fieldUnlocked(p.id) &&
+        this.stationQueueCount(p.id) < TUNING.customers.perStationQueue,
+    );
+    if (available.length === 0) return null;
     const weightOf = (p: (typeof available)[number]) =>
       p.orderWeight * (p.id === 'wheat' ? 1 : 1 + 0.18 * (this.save.level - 1));
     const totalWeight = available.reduce((sum, p) => sum + weightOf(p), 0);
@@ -1908,9 +2028,11 @@ export class Game {
 
   private spawnCustomer(): void {
     const active = this.customers.filter((c) => c.state !== 'leaving').length;
-    if (active >= TUNING.customers.maxQueue) return;
+    if (active >= this.maxCustomers()) return;
 
-    const { product, qty } = this.pickOrder();
+    const order = this.pickOrder();
+    if (!order) return;
+    const { product, qty } = order;
     const palette = CUSTOMER_PALETTES[Math.floor(Math.random() * CUSTOMER_PALETTES.length)];
     const person = createPerson(palette);
     const fromLeft = this.spawnFromLeft;
@@ -1967,12 +2089,18 @@ export class Game {
     }
   }
 
-  private movePersonToward(person: Person, targetX: number, targetZ: number, deltaSec: number): boolean {
+  private movePersonToward(
+    person: Person,
+    targetX: number,
+    targetZ: number,
+    deltaSec: number,
+    speed: number = TUNING.customers.walkSpeed,
+  ): boolean {
     const pos = person.group.position;
     const dx = targetX - pos.x;
     const dz = targetZ - pos.z;
     const dist = Math.hypot(dx, dz);
-    const step = TUNING.customers.walkSpeed * deltaSec;
+    const step = speed * deltaSec;
     if (dist <= Math.max(step, 0.05)) {
       pos.x = targetX;
       pos.z = targetZ;
@@ -1982,20 +2110,33 @@ export class Game {
     pos.x += (dx / dist) * step;
     pos.z += (dz / dist) * step;
     faceDirection(person, dx, dz, deltaSec);
-    animatePerson(person, 0.75, deltaSec);
+    animatePerson(person, 0.75 * Math.max(0.6, Math.min(1.5, speed / 3.5)), deltaSec);
     return false;
   }
 
   private updateCustomers(deltaSec: number): void {
-    const queue = this.customers.filter((c) => c.state !== 'leaving');
-    queue.forEach((customer, index) => {
-      const slot = LAYOUT.queueSlots[Math.min(index, LAYOUT.queueSlots.length - 1)];
-      const arrived = this.movePersonToward(customer.person, slot.x, slot.z, deltaSec);
-      if (arrived) {
-        customer.state = 'waiting';
-        // Face the containers while waiting at the front.
-        if (index === 0) faceDirection(customer.person, 1, -0.4, deltaSec);
-      }
+    // Group into per-station lanes, preserving arrival order per lane.
+    const lanes = new Map<ProductId, Customer[]>();
+    for (const customer of this.customers) {
+      if (customer.state === 'leaving') continue;
+      const lane = lanes.get(customer.product) ?? [];
+      lane.push(customer);
+      lanes.set(customer.product, lane);
+    }
+    for (const [product, lane] of lanes) {
+      lane.forEach((customer, index) => {
+        const slot = this.stationQueueSlot(
+          product,
+          Math.min(index, TUNING.customers.perStationQueue - 1),
+        );
+        const arrived = this.movePersonToward(customer.person, slot.x, slot.z, deltaSec);
+        if (arrived) {
+          customer.state = 'waiting';
+          // Face the station container while waiting in its lane.
+          const spot = LAYOUT.containers[product];
+          const pos = customer.person.group.position;
+          faceDirection(customer.person, spot.x - pos.x, spot.z - pos.z, deltaSec);
+        }
       if (customer.state === 'waiting') {
         customer.waitedMs += deltaSec * 1000;
         customer.patienceMs -= deltaSec * 1000;
@@ -2005,8 +2146,9 @@ export class Game {
           Math.max(0, ratio),
         );
         if (customer.patienceMs <= 0) this.sendCustomerAway(customer, false);
-      }
-    });
+        }
+      });
+    }
 
     for (const customer of [...this.customers]) {
       if (customer.state !== 'leaving') continue;
@@ -2017,6 +2159,479 @@ export class Game {
         this.customers = this.customers.filter((c) => c !== customer);
       }
     }
+  }
+
+  /* ----------------------------- Helpers (automation) -----------------------------
+   * Helper NPCs run the pipeline so the player doesn't have to carry:
+   * field/producer -> matching station container, and station cash pad
+   * -> player balance. Routes between the yard and a field always pass
+   * through that field's gate, so helpers never cross fences. The same
+   * gate-routing works for future farm plots outside the perimeter:
+   * a new station is a field rect + gate + producer + container + lane. */
+
+  /** Create/remove helper NPCs to match the saved crew count. */
+  private syncHelpers(): void {
+    while (this.helpers.length < this.save.helpers.count) {
+      this.helpers.push(this.createHelper(this.helpers.length));
+    }
+    while (this.helpers.length > this.save.helpers.count) {
+      const helper = this.helpers.pop()!;
+      this.scene.remove(helper.person.group);
+      helper.bubble.dispose();
+    }
+  }
+
+  private createHelper(index: number): Helper {
+    // Distinct crew look: teal shirt + straw hat, slightly smaller.
+    const person = createPerson({
+      skin: [0xf2c79b, 0x8d5524, 0xffdbac, 0xc68642][index % 4],
+      shirt: 0x00897b,
+      pants: 0x5d4037,
+      hair: 0x263238,
+      hat: true,
+    });
+    person.group.scale.setScalar(0.94);
+    const home = { x: 5.2 + (index % 4) * 1.5, z: -9.6 + Math.floor(index / 4) * 1.7 };
+    person.group.position.set(home.x, 0, home.z);
+    person.facing = 0.3;
+    person.group.rotation.y = person.facing;
+    const stackGroup = new THREE.Group();
+    stackGroup.position.set(0, 1.62, -0.48);
+    person.group.add(stackGroup);
+    const bubble = new Bubble('#e0f2f1', '#004d40', 0.8);
+    bubble.sprite.position.set(0, 3.0, 0);
+    bubble.setText('🤖');
+    person.group.add(bubble.sprite);
+    this.scene.add(person.group);
+    return {
+      person,
+      bubble,
+      bubbleText: '🤖',
+      stackGroup,
+      state: 'idle',
+      product: null,
+      carrying: 0,
+      area: 'yard',
+      waypoints: [],
+      timerMs: 0,
+      home,
+    };
+  }
+
+  private setHelperBubble(helper: Helper, text: string): void {
+    if (helper.bubbleText === text) return;
+    helper.bubbleText = text;
+    helper.bubble.setText(text);
+  }
+
+  private rebuildHelperStack(helper: Helper): void {
+    helper.stackGroup.clear();
+    if (!helper.product || helper.carrying <= 0) return;
+    const shown = Math.min(helper.carrying, 8);
+    for (let i = 0; i < shown; i++) {
+      const item = createItem(helper.product);
+      item.position.set(0, i * 0.24, 0);
+      item.rotation.y = i * 0.35;
+      item.scale.setScalar(0.85);
+      helper.stackGroup.add(item);
+    }
+  }
+
+  /** Gate crossing points for a field: just inside / at / just outside. */
+  private gatePoints(product: ProductId): {
+    inside: { x: number; z: number };
+    gate: { x: number; z: number };
+    outside: { x: number; z: number };
+  } {
+    const field = FIELDS[product];
+    const cx = (field.rect.minX + field.rect.maxX) / 2;
+    const cz = (field.rect.minZ + field.rect.maxZ) / 2;
+    const dx = cx - field.entrance.x;
+    const dz = cz - field.entrance.z;
+    const dir =
+      Math.abs(dx) > Math.abs(dz)
+        ? { x: Math.sign(dx), z: 0 }
+        : { x: 0, z: Math.sign(dz) };
+    return {
+      inside: { x: field.entrance.x - dir.x * 1.3, z: field.entrance.z - dir.z * 1.3 },
+      gate: { x: field.entrance.x, z: field.entrance.z },
+      outside: { x: field.entrance.x + dir.x * 1.3, z: field.entrance.z + dir.z * 1.3 },
+    };
+  }
+
+  /** Waypoints from the helper's current area to a destination area,
+   *  always crossing fences at gates. */
+  private routeWaypoints(
+    fromArea: ProductId | 'yard',
+    toArea: ProductId | 'yard',
+    dest: { x: number; z: number },
+  ): { x: number; z: number }[] {
+    if (fromArea === toArea) return [dest];
+    const points: { x: number; z: number }[] = [];
+    if (fromArea !== 'yard') {
+      const gate = this.gatePoints(fromArea);
+      points.push(gate.outside, gate.gate, gate.inside);
+    }
+    if (toArea !== 'yard') {
+      const gate = this.gatePoints(toArea);
+      points.push(gate.inside, gate.gate, gate.outside);
+    }
+    points.push(dest);
+    return points;
+  }
+
+  /** Where a helper loads this product (producer crate / wheat field),
+   *  offset toward the gate so it stands in the entrance lane. */
+  private helperSourcePoint(product: ProductId): { x: number; z: number } {
+    const entrance = FIELDS[product].entrance;
+    let source: { x: number; z: number };
+    if (product === 'wheat') source = { x: -19.5, z: -11 };
+    else if (product === 'egg') source = LAYOUT.eggCrate;
+    else {
+      const producer = this.producers.find((p) => p.product === product);
+      source = producer ? { x: producer.x, z: producer.z } : entrance;
+    }
+    const dx = entrance.x - source.x;
+    const dz = entrance.z - source.z;
+    const dist = Math.max(0.001, Math.hypot(dx, dz));
+    return { x: source.x + (dx / dist) * 1.4, z: source.z + (dz / dist) * 1.4 };
+  }
+
+  /** Beside the station container (clear of the customer lane). */
+  private helperStationPoint(product: ProductId): { x: number; z: number } {
+    const spot = LAYOUT.containers[product];
+    return { x: spot.x + this.stationQueueDir(product) * 1.7, z: spot.z + 1.35 };
+  }
+
+  private helperSourceStock(product: ProductId): number {
+    if (product === 'wheat') return this.tiles.filter((t) => t.growth >= 0.95).length;
+    if (product === 'egg') return this.eggStock;
+    return this.producers.find((p) => p.product === product)?.stock ?? 0;
+  }
+
+  private updateHelpers(deltaSec: number): void {
+    if (this.helpers.length === 0) return;
+    this.helperAssignTimerMs -= deltaSec * 1000;
+    if (this.helperAssignTimerMs <= 0) {
+      this.helperAssignTimerMs = 400;
+      for (const helper of this.helpers) {
+        if (helper.state === 'idle') this.assignHelperJob(helper);
+      }
+    }
+    const speed = helperSpeedFor(this.save.helpers.speedLevel);
+    for (const helper of this.helpers) {
+      if (helper.state === 'loading' || helper.state === 'unloading' || helper.state === 'collecting') {
+        helper.timerMs -= deltaSec * 1000;
+        animatePerson(helper.person, 0.25, deltaSec);
+        if (helper.timerMs <= 0) this.finishHelperTimer(helper);
+        continue;
+      }
+      const target = helper.waypoints[0];
+      if (!target) {
+        animatePerson(helper.person, 0, deltaSec);
+        continue;
+      }
+      if (this.movePersonToward(helper.person, target.x, target.z, deltaSec, speed)) {
+        helper.waypoints.shift();
+        if (helper.waypoints.length === 0) this.arriveHelper(helper);
+      }
+    }
+  }
+
+  private assignHelperJob(helper: Helper): void {
+    // Already carrying goods (station was full): retry the drop-off.
+    if (helper.carrying > 0 && helper.product) {
+      if (this.containerRoom(helper.product) > 0) {
+        helper.state = 'toStation';
+        helper.waypoints = this.routeWaypoints(
+          helper.area,
+          'yard',
+          this.helperStationPoint(helper.product),
+        );
+      }
+      return;
+    }
+    const cashHelperBusy = this.helpers.some(
+      (h) => h !== helper && (h.state === 'toCash' || h.state === 'collecting'),
+    );
+    // A healthy cash pile pulls one helper off goods duty.
+    if (!cashHelperBusy && this.cashPileValue >= HELPERS.cashCollectThreshold) {
+      this.sendHelperToCash(helper);
+      return;
+    }
+    const carryCap = helperCarryFor(this.save.helpers.carryLevel);
+    let best: ProductId | null = null;
+    let bestScore = -1;
+    for (const def of Object.values(PRODUCTS)) {
+      if (!this.fieldUnlocked(def.id)) continue;
+      const stock = this.helperSourceStock(def.id);
+      if (stock <= 0) continue;
+      // Room at the station, minus loads already on their way there.
+      const inbound = this.helpers
+        .filter((h) => h.product === def.id && (h.state === 'toStation' || h.state === 'unloading'))
+        .reduce((sum, h) => sum + h.carrying, 0);
+      if (this.containerRoom(def.id) - inbound <= 0) continue;
+      const targeted = this.helpers.filter(
+        (h) => h.product === def.id && (h.state === 'toSource' || h.state === 'loading'),
+      ).length;
+      if (targeted >= 1 && stock < carryCap * 2) continue;
+      const demand = this.customers
+        .filter((c) => c.product === def.id && c.state !== 'leaving')
+        .reduce((sum, c) => sum + c.remaining, 0);
+      const containerStock = this.save.counterStock[def.id];
+      const urgent = demand > containerStock;
+      if (!urgent && stock < Math.min(HELPERS.minLoad, carryCap)) continue;
+      if (!urgent && containerStock >= 60) continue; // station well stocked
+      const score = (urgent ? 1000 + demand * 10 : 0) + stock + def.basePrice;
+      if (score > bestScore) {
+        bestScore = score;
+        best = def.id;
+      }
+    }
+    if (best) {
+      helper.product = best;
+      helper.state = 'toSource';
+      helper.waypoints = this.routeWaypoints(helper.area, best, this.helperSourcePoint(best));
+      this.setHelperBubble(helper, `${PRODUCTS[best].icon}…`);
+      return;
+    }
+    // Nothing to haul: sweep up any cash, else head home.
+    if (!cashHelperBusy && this.cashPileValue > 0) {
+      this.sendHelperToCash(helper);
+      return;
+    }
+    const pos = helper.person.group.position;
+    if (Math.hypot(pos.x - helper.home.x, pos.z - helper.home.z) > 0.4) {
+      helper.state = 'toHome';
+      helper.waypoints = this.routeWaypoints(helper.area, 'yard', helper.home);
+    }
+  }
+
+  private sendHelperToCash(helper: Helper): void {
+    helper.product = null;
+    helper.state = 'toCash';
+    helper.waypoints = this.routeWaypoints(helper.area, 'yard', {
+      x: LAYOUT.cashPad.x + 1.2,
+      z: LAYOUT.cashPad.z,
+    });
+    this.setHelperBubble(helper, '💰…');
+  }
+
+  private arriveHelper(helper: Helper): void {
+    if (helper.state === 'toSource' && helper.product) {
+      helper.area = helper.product;
+      helper.state = 'loading';
+      helper.timerMs = HELPERS.loadMs;
+    } else if (helper.state === 'toStation') {
+      helper.area = 'yard';
+      helper.state = 'unloading';
+      helper.timerMs = HELPERS.loadMs;
+    } else if (helper.state === 'toCash') {
+      helper.area = 'yard';
+      helper.state = 'collecting';
+      helper.timerMs = HELPERS.loadMs;
+    } else if (helper.state === 'toHome') {
+      helper.area = 'yard';
+      helper.state = 'idle';
+      this.setHelperBubble(helper, '🤖');
+    } else {
+      helper.state = 'idle';
+      this.setHelperBubble(helper, '🤖');
+    }
+  }
+
+  private finishHelperTimer(helper: Helper): void {
+    if (helper.state === 'loading' && helper.product) this.helperLoad(helper);
+    else if (helper.state === 'unloading' && helper.product) this.helperUnload(helper);
+    else if (helper.state === 'collecting') this.helperCollectCash(helper);
+    else helper.state = 'idle';
+  }
+
+  private helperLoad(helper: Helper): void {
+    const product = helper.product!;
+    const cap = Math.min(
+      helperCarryFor(this.save.helpers.carryLevel),
+      this.containerRoom(product),
+    );
+    let loaded = 0;
+    if (product === 'wheat') {
+      const pos = helper.person.group.position;
+      const grown = this.tiles
+        .filter((t) => t.growth >= 0.95)
+        .sort(
+          (a, b) =>
+            Math.hypot(a.x - pos.x, a.z - pos.z) - Math.hypot(b.x - pos.x, b.z - pos.z),
+        );
+      for (const tile of grown) {
+        if (loaded >= cap) break;
+        tile.growth = 0;
+        this.writeTileInstances(tile);
+        loaded += 1;
+      }
+      if (loaded > 0) {
+        this.stalkMesh.instanceMatrix.needsUpdate = true;
+        this.headMesh.instanceMatrix.needsUpdate = true;
+      }
+    } else if (product === 'egg') {
+      loaded = Math.min(cap, this.eggStock);
+      this.eggStock -= loaded;
+      if (loaded > 0) this.refreshEggBubble();
+    } else {
+      const producer = this.producers.find((p) => p.product === product);
+      if (producer) {
+        loaded = Math.min(cap, producer.stock);
+        producer.stock -= loaded;
+        if (loaded > 0) this.refreshProducerBubble(producer);
+      }
+    }
+    helper.carrying = loaded;
+    if (loaded <= 0) {
+      helper.product = null;
+      helper.state = 'idle';
+      this.setHelperBubble(helper, '🤖');
+      return;
+    }
+    this.rebuildHelperStack(helper);
+    this.setHelperBubble(helper, `${PRODUCTS[product].icon}×${loaded}`);
+    const pos = helper.person.group.position;
+    for (let i = 0; i < Math.min(loaded, 4); i++) {
+      this.dropItem(
+        product,
+        new THREE.Vector3(pos.x + 1, 1.1, pos.z),
+        new THREE.Vector3(pos.x, 2.2, pos.z),
+        i * 0.05,
+        0.8,
+      );
+    }
+    helper.state = 'toStation';
+    helper.waypoints = this.routeWaypoints(
+      helper.area,
+      'yard',
+      this.helperStationPoint(product),
+    );
+  }
+
+  private helperUnload(helper: Helper): void {
+    const product = helper.product!;
+    const moved = Math.min(helper.carrying, this.containerRoom(product));
+    if (moved > 0) {
+      this.save.counterStock[product] += moved;
+      helper.carrying -= moved;
+      const pos = helper.person.group.position;
+      for (let i = 0; i < Math.min(moved, 4); i++) {
+        this.dropItem(
+          product,
+          new THREE.Vector3(pos.x, 2.2, pos.z),
+          this.containerPoint(product, i),
+          i * 0.05,
+          1.0,
+          'deposit',
+        );
+      }
+      this.queuePopup(
+        `counter:${product}`,
+        PRODUCTS[product].icon,
+        '#00897b',
+        moved,
+        this.containerPoint(product),
+      );
+      this.refreshContainerDisplays();
+      this.persist();
+      this.refreshUi();
+    }
+    this.rebuildHelperStack(helper);
+    if (helper.carrying <= 0) {
+      helper.product = null;
+      this.setHelperBubble(helper, '🤖');
+    } else {
+      this.setHelperBubble(helper, `${PRODUCTS[product].icon}×${helper.carrying}`);
+    }
+    helper.state = 'idle';
+  }
+
+  private helperCollectCash(helper: Helper): void {
+    const value = this.takeCashPile();
+    if (value > 0) {
+      this.save.money += value;
+      this.save.totalEarned += value;
+      const pos = helper.person.group.position;
+      this.floatText(new THREE.Vector3(pos.x, 3.0, pos.z), `🤖 +$${value}`, '#2b8a3e');
+      this.burst(new THREE.Vector3(LAYOUT.cashPad.x, 0.7, LAYOUT.cashPad.z), 0x51cf66, 10, 0.8);
+      this.audio.served();
+      this.ui.popMoney();
+      this.persist();
+      this.refreshUi();
+      this.updateHint();
+    }
+    helper.state = 'idle';
+    this.setHelperBubble(helper, '🤖');
+  }
+
+  /** Clear the cash pile + its bundle visuals; returns the value taken.
+   *  Helper collection path (player collection animates bundles to the
+   *  HUD separately in updateCashCollection). */
+  private takeCashPile(): number {
+    const value = this.cashPileValue;
+    if (value <= 0) return 0;
+    this.cashPileValue = 0;
+    // Units still being bought stay counted until their cash lands.
+    this.cashPadUnits = this.pendingCashUnits;
+    const bundleSet = new Set<THREE.Object3D>(this.activeCashBundles);
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      if (!bundleSet.has(this.effects[i].object)) continue;
+      this.releaseShadow(this.effects[i].shadow);
+      this.effects.splice(i, 1);
+    }
+    for (const bundle of this.activeCashBundles) {
+      this.releasePooledObject(bundle, 'bundle');
+    }
+    this.activeCashBundles.length = 0;
+    this.refreshContainerDisplays();
+    return value;
+  }
+
+  private buyHelperUpgrade(id: HelperUpgradeId): void {
+    const def = HELPER_UPGRADES.find((u) => u.id === id);
+    if (!def) return;
+    const level =
+      id === 'hire'
+        ? this.save.helpers.count
+        : id === 'speed'
+          ? this.save.helpers.speedLevel
+          : this.save.helpers.carryLevel;
+    const cost = helperCost(def, level);
+    if (
+      level >= def.maxLevel ||
+      (id !== 'hire' && this.save.helpers.count === 0) ||
+      this.save.money < cost
+    ) {
+      this.audio.denied();
+      return;
+    }
+    this.save.money -= cost;
+    if (id === 'hire') {
+      this.save.helpers.count += 1;
+      this.syncHelpers();
+      const helper = this.helpers[this.helpers.length - 1];
+      const pos = helper.person.group.position.clone();
+      pos.y = 2.4;
+      this.burst(pos, 0x26a69a, 18, 1);
+      this.floatText(
+        new THREE.Vector3(pos.x, 3.2, pos.z),
+        `🤖 Helper #${this.save.helpers.count} hired!`,
+        '#00897b',
+      );
+      this.audio.upgrade();
+    } else if (id === 'speed') {
+      this.save.helpers.speedLevel += 1;
+      this.audio.upgrade();
+    } else {
+      this.save.helpers.carryLevel += 1;
+      this.audio.upgrade();
+    }
+    this.persist();
+    this.refreshUi();
+    this.updateHint();
   }
 
   /* ----------------------------- Economy ----------------------------- */
@@ -2221,6 +2836,7 @@ export class Game {
       const stock = this.save.counterStock[container.product];
       const locked = !this.fieldUnlocked(def.id);
       container.lockGroup.visible = locked && stock <= 0;
+      container.laneMesh.visible = !locked;
       // Pile visibly grows with stock: up to 9 items in a 3x3 grid.
       const shown = stock <= 0 ? 0 : Math.min(9, 1 + Math.floor((stock - 1) / 4));
       for (let i = 0; i < shown; i++) {
@@ -2318,12 +2934,29 @@ export class Game {
   }
 
   /** Waiting customers buy from the matching container, in queue order. */
+  /** Each station serves the front of its own lane, in parallel. */
   private serveCustomersFromContainers(): void {
     if (this.sellTimerMs > 0) return;
-    const customer = this.customers.find(
-      (c) => c.state === 'waiting' && c.remaining > 0 && this.save.counterStock[c.product] > 0,
-    );
-    if (!customer) return;
+    let servedAny = false;
+    for (const product of Object.keys(PRODUCTS) as ProductId[]) {
+      const front = this.customers.find(
+        (c) => c.product === product && c.state !== 'leaving',
+      );
+      if (
+        !front ||
+        front.state !== 'waiting' ||
+        front.remaining <= 0 ||
+        this.save.counterStock[product] <= 0
+      ) {
+        continue;
+      }
+      this.serveStationCustomer(front);
+      servedAny = true;
+    }
+    if (servedAny) this.sellTimerMs = TUNING.selling.sellTickMs;
+  }
+
+  private serveStationCustomer(customer: Customer): void {
 
     const def = PRODUCTS[customer.product];
     const stock = this.save.counterStock[customer.product];
@@ -2337,7 +2970,6 @@ export class Game {
       customer.maxPatienceMs,
       customer.patienceMs + customer.maxPatienceMs * 0.2,
     );
-    this.sellTimerMs = TUNING.selling.sellTickMs;
     this.audio.sell();
 
     const target = customer.person.group.position.clone();
@@ -2801,6 +3433,8 @@ export class Game {
       customer.bubble.dispose();
     }
     this.customers = [];
+    this.syncHelpers(); // crew resets with the run (defaultSave: none)
+    this.helperAssignTimerMs = 0;
     this.pendingCash = 0;
     this.pendingCashUnits = 0;
     this.cashPileValue = 0;
@@ -4042,6 +4676,8 @@ export class Game {
       this.updateProducers(stepSec * 1000);
       this.updateSelling(stepSec * 1000);
       this.updateCustomers(stepSec);
+      this.updateHelpers(stepSec);
+      this.updateWheat(stepSec);
       this.updateAngryGauge(stepSec);
       this.spawnTimerMs -= stepSec * 1000;
       if (this.spawnTimerMs <= 0) {
@@ -4078,6 +4714,7 @@ export class Game {
       this.updateSelling(deltaSec * 1000);
       this.updateCashCollection();
       this.updateCustomers(deltaSec);
+      this.updateHelpers(deltaSec);
       this.updateAngryGauge(deltaSec);
       this.updateFieldPurchases(deltaSec * 1000);
       this.updatePlaceables(deltaSec * 1000);

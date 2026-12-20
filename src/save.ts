@@ -1,11 +1,13 @@
 import {
   FOREST_LOTS,
+  HELPER_UPGRADES,
   MAX_LEVEL,
   PLACEABLES,
   PRODUCTS,
   UPGRADES,
   WEAPONS,
   levelForXp,
+  type HelperState,
   type PlaceableId,
   type ProductId,
   type ResourceId,
@@ -45,6 +47,8 @@ export interface SaveState {
   tutorialDone: boolean;
   /** Customer angry gauge, 0–100. At 100 the run ends. */
   angryGauge: number;
+  /** Helper crew (automation): count + speed/carry upgrade levels. */
+  helpers: HelperState;
   seenHints: string[];
   /** Upgrade items placed on pads in cleared forest lots. */
   placeables: PlacedItem[];
@@ -125,6 +129,22 @@ function sanitizePlaceables(raw: unknown): PlacedItem[] {
   return placed;
 }
 
+/** Helper crew from a save: non-negative ints clamped to config maxima. */
+function sanitizeHelpers(raw: unknown): HelperState {
+  const maxFor = (id: string) =>
+    HELPER_UPGRADES.find((def) => def.id === id)?.maxLevel ?? 0;
+  const clamp = (value: unknown, max: number) =>
+    typeof value === 'number' && Number.isFinite(value)
+      ? Math.max(0, Math.min(max, Math.floor(value)))
+      : 0;
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    count: clamp(obj.count, maxFor('hire')),
+    speedLevel: clamp(obj.speedLevel, maxFor('speed')),
+    carryLevel: clamp(obj.carryLevel, maxFor('carry')),
+  };
+}
+
 export function defaultSave(): SaveState {
   const levels = {} as Record<UpgradeId, number>;
   for (const def of UPGRADES) levels[def.id] = 0;
@@ -153,6 +173,7 @@ export function defaultSave(): SaveState {
     tutorialStep: 0,
     tutorialDone: false,
     angryGauge: 0,
+    helpers: { count: 0, speedLevel: 0, carryLevel: 0 },
     seenHints: [],
     placeables: [],
   };
@@ -238,6 +259,8 @@ export function loadSave(): SaveState {
         typeof parsed.angryGauge === 'number' && Number.isFinite(parsed.angryGauge)
           ? Math.max(0, Math.min(100, parsed.angryGauge))
           : 0,
+      // Old saves have no helper crew — start with none.
+      helpers: sanitizeHelpers(parsed.helpers),
       seenHints: Array.isArray(parsed.seenHints)
         ? parsed.seenHints.filter((h): h is string => typeof h === 'string')
         : [],

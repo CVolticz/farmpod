@@ -30,8 +30,23 @@ external art or audio assets. Progress saves to `localStorage`.
   separate and upgradeable.
 - When an order is done, payment appears as a **cash pile on the green pad** —
   walk over it to collect.
+- **Each container is a station with its own customer queue.** Customers
+  order a product, walk to that product's station, and line up in its lane
+  (east-row stations queue westward, west-row eastward) — no more one
+  central line. Buying a field opens its station: buy the 🥚 coop and egg
+  customers start lining up at the egg station. Each lane holds 3; total
+  footfall grows with every station you open. Stations serve their lane
+  fronts in parallel.
 - Spend cash in **⬆ Upgrades**: taller stack, faster boots, wider harvester,
-  and better prices. The panel also has **🌻 Placeables** — items you buy
+  and better prices. The panel also has **🤖 Helpers** — automation NPCs
+  (teal shirts, straw hats) who walk from fields/producers carrying goods
+  to the matching station and collect station cash from the pad into your
+  balance, routing through field gates. Hire up to 8 helpers ($500,
+  ×1.8 each), upgrade their speed (+10%/level, $300) and carry capacity
+  (+4/level, $250). A maxed crew keeps every station stocked and the cash
+  collected with no player carrying — the endgame is a **fully automated
+  farm** while you explore and set up more stations.
+- The panel also has **🌻 Placeables** — items you buy
   and place on glowing pads in **cleared forest lots** (3 pads per lot):
   💦 Sprinkler (+producer/wheat regrowth speed), 🧑‍🌾 Scarecrow (+sell
   prices), 🐝 Beehive (passive honey stock, or small income before the
@@ -170,7 +185,26 @@ not the call sites.
 3. Give it a source: either a harvestable field or a producer like the egg
    crate in `Game.ts` (`updateEggs` is the template), and call
    `addToStack(productId)` when the player collects it.
-4. Customers order it once its field is bought (weighted by `orderWeight`).
+4. Customers order it once its field is bought (weighted by `orderWeight`),
+   and queue at its station container automatically. Helpers haul it
+   automatically too — they route yard ↔ field through the field's gate.
+
+### Roadmap: farms outside the perimeter
+
+The endgame vision is a fully automated home farm (helpers + stations)
+while the player explores to set up **more stations and whole farm plots
+outside the current perimeter**. The systems are built to extend that way:
+
+- A **station** is just: a product in `PRODUCTS`, a field rect + gate in
+  `FIELDS`, a producer crate (or harvestable field), a container spot in
+  `LAYOUT.containers`, and its queue lane — lanes, serving, the angry
+  gauge, and helper hauling all key off the product id, not hard-coded
+  positions.
+- **Helper routing** is area-based (yard ↔ a product's field, always via
+  that field's gate), so a future plot is another area with a gate;
+  helpers can be assigned per-plot as counts scale.
+- Helper count/speed/carry caps are config constants (`HELPER_UPGRADES`,
+  `HELPERS` in `src/config.ts`) — raise them as plots multiply.
 
 ### Add a new upgrade
 

@@ -1,11 +1,17 @@
 import {
+  HELPER_UPGRADES,
   PLACEABLES,
   PRODUCTS,
   RESOURCES,
   UPGRADES,
   WEAPONS,
+  helperCarryFor,
+  helperCost,
+  helperSpeedFor,
   placeableCost,
   upgradeCost,
+  type HelperState,
+  type HelperUpgradeId,
   type PlaceableCounts,
   type PlaceableId,
   type ProductId,
@@ -17,6 +23,7 @@ import type { JoystickSide, QualitySetting } from './save';
 
 export interface UiCallbacks {
   onBuy: (id: UpgradeId) => void;
+  onBuyHelper: (id: HelperUpgradeId) => void;
   /** Start (or cancel) placement; returns true if the panel should close. */
   onBuyPlaceable: (id: PlaceableId) => boolean;
   onCraft: (id: WeaponId) => void;
@@ -56,6 +63,7 @@ export interface UiState {
   questStep: number;
   questTotal: number;
   placeableCounts: PlaceableCounts;
+  helpers: HelperState;
   clearedLots: number;
   freePads: number;
   pendingPlacement: PlaceableId | null;
@@ -116,6 +124,8 @@ export class GameUi {
   craftOpen = false;
   private panelMoney: HTMLElement;
   private rowsEl: HTMLElement;
+  private helperRowsEl: HTMLElement;
+  private helperNoteEl: HTMLElement;
   private placeableRowsEl: HTMLElement;
   private placeableNoteEl: HTMLElement;
   private statsEl: HTMLElement;
@@ -172,6 +182,9 @@ export class GameUi {
         </div>
         <p class="panel-sub">Game paused while you shop. Upgrades save automatically.</p>
         <div id="upgrade-rows"></div>
+        <h3 class="panel-section">🤖 Helpers — automate the farm</h3>
+        <p class="panel-sub" id="helper-note"></p>
+        <div id="helper-rows"></div>
         <h3 class="panel-section">🌻 Placeables — for cleared forest lots</h3>
         <p class="panel-sub" id="placeable-note"></p>
         <div id="placeable-rows"></div>
@@ -299,6 +312,8 @@ export class GameUi {
     this.levelBannerSub = get('level-banner-sub');
     this.panelMoney = get('panel-money');
     this.rowsEl = get('upgrade-rows');
+    this.helperRowsEl = get('helper-rows');
+    this.helperNoteEl = get('helper-note');
     this.placeableRowsEl = get('placeable-rows');
     this.placeableNoteEl = get('placeable-note');
     this.statsEl = get('stats');
@@ -583,10 +598,20 @@ export class GameUi {
           ? `${parts.join(' ')} · ${total}/${state.capacity}`
           : `🎒 0/${state.capacity}`) + dropArea;
 
+    const helperLevelOf = (id: HelperUpgradeId) =>
+      id === 'hire' ? state.helpers.count : id === 'speed' ? state.helpers.speedLevel : state.helpers.carryLevel;
     const anyAffordable =
       UPGRADES.some((def) => {
         const level = state.levels[def.id];
         return level < def.maxLevel && state.money >= upgradeCost(def, level);
+      }) ||
+      HELPER_UPGRADES.some((def) => {
+        const level = helperLevelOf(def.id);
+        return (
+          level < def.maxLevel &&
+          (def.id === 'hire' || state.helpers.count > 0) &&
+          state.money >= helperCost(def, level)
+        );
       }) ||
       (state.freePads > 0 &&
         PLACEABLES.some(
@@ -657,6 +682,35 @@ export class GameUi {
       btn.addEventListener('click', () => this.callbacks.onBuy(def.id));
       row.appendChild(btn);
       this.rowsEl.appendChild(row);
+    }
+
+    this.helperNoteEl.textContent =
+      state.helpers.count === 0
+        ? 'Hire a helper to haul goods from fields to each station and collect station cash for you.'
+        : `${state.helpers.count} helper${state.helpers.count === 1 ? '' : 's'} working · speed ${helperSpeedFor(state.helpers.speedLevel).toFixed(1)} · carry ${helperCarryFor(state.helpers.carryLevel)} each.`;
+    this.helperRowsEl.innerHTML = '';
+    for (const def of HELPER_UPGRADES) {
+      const level = helperLevelOf(def.id);
+      const maxed = level >= def.maxLevel;
+      const cost = helperCost(def, level);
+      const needsHelper = def.id !== 'hire' && state.helpers.count === 0;
+      const row = document.createElement('div');
+      row.className = 'upgrade-row';
+      row.innerHTML = `
+        <div class="upgrade-icon">${def.icon}</div>
+        <div class="upgrade-info">
+          <span class="upgrade-name">${def.name}</span>
+          <span class="upgrade-level">${def.id === 'hire' ? `×${level}` : `Lv ${level}`}${maxed ? ' MAX' : ''}</span>
+          <div class="upgrade-desc">${needsHelper ? 'Hire a helper first' : def.description}</div>
+        </div>
+      `;
+      const btn = document.createElement('button');
+      btn.className = 'buy-btn' + (maxed ? ' maxed' : '');
+      btn.textContent = maxed ? '✓ Done' : `$${cost}`;
+      btn.disabled = maxed || needsHelper || state.money < cost;
+      btn.addEventListener('click', () => this.callbacks.onBuyHelper(def.id));
+      row.appendChild(btn);
+      this.helperRowsEl.appendChild(row);
     }
 
     this.placeableNoteEl.textContent =
